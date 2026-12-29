@@ -45,10 +45,14 @@ for name, reglages, args in [
         errors.append(f"{name} : aucun résultat\n" + (journal.read_text("utf-8") if journal.exists() else ""))
         continue
     m = json.loads(lines.read_text("utf-8").splitlines()[-1])
-    print(name, json.dumps(m, ensure_ascii=False, indent=1), flush=True)
+    print(name, json.dumps(m, indent=1), flush=True)
     # Les machines de test partagent leur processeur : le piano simulé peut y être un peu en retard.
-    if m["score"] < 990_000 or m["erreur_ecart_type_ms"] > 6:
-        errors.append(f"{name} : score {m['score']}, écart-type {m['erreur_ecart_type_ms']:.2f} ms")
+    if m["score"] < 950_000:
+        errors.append(f"{name} : score {m['score']}")
+    # L'erreur propre au jeu, elle, doit rester négligeable même sur une machine lente.
+    moyenne, ecart = m["mesure_erreur_moyenne_ms"], m["mesure_erreur_ecart_type_ms"]
+    if moyenne is None or abs(moyenne) > 0.5 or ecart > 1:
+        errors.append(f"{name} : erreur de mesure {moyenne} ms, écart-type {ecart} ms")
 
 if errors:
     sys.exit("\n".join(errors))

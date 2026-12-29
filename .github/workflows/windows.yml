@@ -42,6 +42,7 @@ jobs:
         run: |
           mkdir rythm-game
           cp target/release/rythm-game.exe README.md rythm-game/
+          cp verification/88-touches/ecran.png rythm-game/capture.png
           cp crates/app/assets/OFL.txt rythm-game/licence-police-Barlow.txt
       - uses: actions/upload-artifact@v7
         with:
@@ -64,4 +65,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           zip -r rythm-game-windows.zip rythm-game
-          gh release create "$GITHUB_REF_NAME" rythm-game-windows.zip rythm-game/rythm-game.exe --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" rythm-game-windows.zip rythm-game/rythm-game.exe rythm-game/capture.png --title "$GITHUB_REF_NAME" --generate-notes

@@ -27,6 +27,7 @@ pub type Hits = Vec<([f32; 4], Hit)>;
 
 pub struct Status {
     pub piano: Option<String>,
+    pub midi_error: Option<String>,
     pub message: Option<(String, bool)>,
 }
 
@@ -86,10 +87,12 @@ pub fn menu(c: &mut Canvas, hits: &mut Hits, songs: &[Arc<Song>], song: usize, c
     let s = c.height / 1080.0;
     title(c, "Rythm Game");
     let right = c.width - 72.0 * s;
-    let (text, color) = match &status.piano {
-        Some(p) => (format!("Piano connecté : {p}"), theme::IVORY),
-        None => ("Aucun piano détecté : branche-le en USB et allume-le".to_string(), theme::BRASS),
+    let (text, color) = match (&status.piano, &status.midi_error) {
+        (Some(p), _) => (format!("Piano connecté : {p}"), theme::IVORY),
+        (None, Some(e)) => (format!("Piano inaccessible : {e}"), theme::ALERT),
+        (None, None) => ("Aucun piano détecté : branche-le en USB et allume-le".to_string(), theme::BRASS),
     };
+    let text = fit(c, Face::Medium, 22.0 * s, &text, c.width * 0.6);
     c.text(right, 94.0 * s, 22.0 * s, Face::Medium, Align::Right, color, &text);
 
     // Morceaux

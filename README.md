@@ -2,6 +2,8 @@
 
 Jeu de rythme pour Windows qui se joue avec un vrai piano MIDI/USB. Les notes tombent vers le clavier, tu joues les vraies touches, et ton timing fait ton score.
 
+![Une partie sur 88 touches](docs/capture.png)
+
 ## Jouer
 
 1. Télécharge `rythm-game.exe` depuis la [dernière version](https://github.com/timotheemillot/rythm-game/releases/latest). Il n'y a rien à installer.

@@ -127,11 +127,20 @@ impl App {
         };
         let (frame, input) = (self.frames.summary(), self.input_latency.summary());
         let shared = &self.audio.shared;
+        // Avec le piano simulé, l'heure exacte de chaque frappe est connue : on mesure l'erreur du jeu.
+        let own_error = p.sim.as_ref().and_then(|s| {
+            let sent = s.sent.lock().unwrap();
+            (sent.len() == j.errors.len()).then(|| {
+                let diff: Vec<_> = j.errors.iter().zip(sent.iter()).map(|(judged, real)| judged - real).collect();
+                judge::spread(&diff)
+            })
+        });
         let measure = serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
             "morceau": p.song.id, "niveau": p.song.charts[p.chart].name, "demonstration": demo,
             "clavier": self.connected, "score": record.score, "precision": record.accuracy, "jugements": record.totals,
             "erreur_moyenne_ms": mean_ms, "erreur_ecart_type_ms": spread_ms,
+            "mesure_erreur_moyenne_ms": own_error.map(|e| e.0), "mesure_erreur_ecart_type_ms": own_error.map(|e| e.1),
             "images": self.frames.count, "image_mediane_ms": frame.median_ms, "image_p99_ms": frame.p99_ms, "image_max_ms": frame.max_ms,
             "frappe_image_mediane_ms": input.median_ms, "frappe_image_p99_ms": input.p99_ms, "frappe_image_max_ms": input.max_ms,
             "irregularite_midi_us": self.sink.jitter_us.load(Relaxed),
@@ -205,7 +214,7 @@ impl App {
             self.hits.clear();
             let c = &mut gfx.canvas;
             self.message.take_if(|m| m.2.elapsed() > Duration::from_secs(6));
-            let status = Status { piano: self.connected.clone(), message: self.message.as_ref().map(|m| (m.0.clone(), m.1)) };
+            let status = Status { piano: self.connected.clone(), midi_error: self.midi_error.clone(), message: self.message.as_ref().map(|m| (m.0.clone(), m.1)) };
             match &mut self.screen {
                 Screen::Play(p) => p.draw(c, &self.down, &self.store.settings, self.connected.is_some()),
                 Screen::Menu => screens::menu(c, &mut self.hits, &self.songs, self.song, self.chart, &self.store, &status),
