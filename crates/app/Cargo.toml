@@ -1,0 +1,5 @@
+[package]
+name = "rythm-game"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
