@@ -6,7 +6,7 @@ Jeu de rythme pour Windows qui se joue avec un vrai piano MIDI/USB. Les notes to
 
 ## Jouer
 
-1. Télécharge `rythm-game.exe` depuis la [dernière version](https://github.com/timotheemillot/rythm-game/releases/latest). Il n'y a rien à installer.
+1. Ouvre la [dernière vérification réussie](https://github.com/timotheemillot/rythm-game/actions/workflows/windows.yml?query=is%3Asuccess), télécharge `rythm-game-windows` en bas de la page, décompresse et lance `rythm-game.exe`. Il n'y a rien à installer.
 2. Branche ton piano en USB et allume-le. Son nom apparaît en haut à droite, même si tu le branches après avoir lancé le jeu.
 3. Commence par **Test de précision** : à la fin, le jeu propose de corriger ton décalage (touche C).
 
