@@ -512,7 +512,7 @@ impl ApplicationHandler for App {
 
 fn main() {
     std::panic::set_hook(Box::new(|info| log(&format!("plantage : {info}"))));
-    clock::raise_process_priority();
+    if std::env::var_os("RG_NOPRIO").is_none() { clock::raise_process_priority(); }
     let args: Vec<String> = std::env::args().collect();
     let bench = args.iter().position(|a| a == "--bench").map(|i| Bench {
         song: args.get(i + 1).cloned().unwrap_or("precision".into()),

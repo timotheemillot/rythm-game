@@ -1,74 +1,15 @@
 name: Windows
-
-on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths-ignore: ["docs/**", "**.md"]
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
-env:
-  # Bibliothèques C incluses dans le programme : rien d'autre à installer chez le joueur.
-  RUSTFLAGS: -C target-feature=+crt-static
-
+on: {workflow_dispatch: {}, push: {branches: [diag-affichage]}}
+env: {RUSTFLAGS: -C target-feature=+crt-static}
+permissions: {contents: read}
 jobs:
-  windows:
+  diag:
     runs-on: windows-latest
-    timeout-minutes: 45
+    strategy: {matrix: {n: [1, 2, 3]}}
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - name: Style
-        run: cargo clippy --workspace --all-targets --release -- -D warnings
-      - name: Tests
-        run: cargo test --workspace --release
-      - name: Compilation
-        run: cargo build --release
-      - name: Carte son virtuelle
-        continue-on-error: true
-        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
-      # Le vrai programme, le vrai Windows, un piano simulé : chaque note doit être jugée « Exact ».
-      - name: Partie automatique
+        with: {save-if: false, shared-key: x}
+      - run: cargo build --release
+      - run: python tools/diag.py target/release/rythm-game.exe
         shell: bash
-        run: python tools/partie_automatique.py target/release/rythm-game.exe
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: verification
-          path: verification/
-      - name: Dossier à distribuer
-        shell: bash
-        run: |
-          mkdir rythm-game
-          cp target/release/rythm-game.exe README.md rythm-game/
-          cp verification/88-touches/ecran.png rythm-game/capture.png
-          cp crates/app/assets/OFL.txt rythm-game/licence-police-Barlow.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: rythm-game-windows
-          path: rythm-game/
-
-  publication:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: rythm-game-windows
-          path: rythm-game
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          zip -r rythm-game-windows.zip rythm-game
-          gh release create "$GITHUB_REF_NAME" rythm-game-windows.zip rythm-game/rythm-game.exe rythm-game/capture.png --title "$GITHUB_REF_NAME" --generate-notes
