@@ -77,6 +77,9 @@ struct App {
     mouse: (f32, f32),
     frames: Series,
     input_latency: Series,
+    /// Attente de l'écran, et envoi de l'image : pour savoir d'où vient une lenteur.
+    waits: Series,
+    submits: Series,
     last_frame: i64,
     diagnostics: Option<(Instant, Diagnostics)>,
     connected: Option<String>,
@@ -94,6 +97,8 @@ impl App {
         self.sink.synth_on.store(self.store.settings.piano_sound || demo.is_some(), Relaxed);
         self.frames.clear();
         self.input_latency.clear();
+        self.waits.clear();
+        self.submits.clear();
         self.screen = Screen::Play(Box::new(Play::start(song, self.chart, &self.audio, sim)));
         if let Some(w) = &self.window {
             w.set_cursor_visible(false);
@@ -142,6 +147,8 @@ impl App {
             "erreur_moyenne_ms": mean_ms, "erreur_ecart_type_ms": spread_ms,
             "mesure_erreur_moyenne_ms": own_error.map(|e| e.0), "mesure_erreur_ecart_type_ms": own_error.map(|e| e.1),
             "images": self.frames.count, "image_mediane_ms": frame.median_ms, "image_p99_ms": frame.p99_ms, "image_max_ms": frame.max_ms,
+            "attente_ecran_mediane_ms": self.waits.summary().median_ms, "attente_ecran_p99_ms": self.waits.summary().p99_ms,
+            "envoi_mediane_ms": self.submits.summary().median_ms, "envoi_p99_ms": self.submits.summary().p99_ms,
             "frappe_image_mediane_ms": input.median_ms, "frappe_image_p99_ms": input.p99_ms, "frappe_image_max_ms": input.max_ms,
             "irregularite_midi_us": self.sink.jitter_us.load(Relaxed),
             "son": *shared.description.lock().unwrap(), "sortie_son_us": shared.latency_us.load(Relaxed),
@@ -179,7 +186,9 @@ impl App {
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(gfx) = &mut self.gfx else { return };
+        let before = now_ns();
         let target = gfx.acquire();
+        self.waits.push((now_ns() - before) / 1000);
 
         // À partir d'ici, tout est lu au dernier moment avant le dessin.
         while let Some((at, position)) = self.audio.shared.clock.pop() {
@@ -240,8 +249,10 @@ impl App {
                     screens::settings(&mut gfx.canvas, &mut self.hits, &self.store.settings, self.option, &status, d);
                 }
             }
+            let before = now_ns();
             gfx.submit(target, theme::LACQUER);
             let now = now_ns();
+            self.submits.push((now - before) / 1000);
             for i in &self.inputs {
                 self.input_latency.push((now - i.at_ns) / 1000);
             }
@@ -536,6 +547,8 @@ fn main() {
         mouse: (0.0, 0.0),
         frames: Series::new(),
         input_latency: Series::new(),
+        waits: Series::new(),
+        submits: Series::new(),
         last_frame: 0,
         diagnostics: None,
         connected: None,
