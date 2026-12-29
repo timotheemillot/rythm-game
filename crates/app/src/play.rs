@@ -1,0 +1,348 @@
+//! Une partie en cours : relie l'horloge du son, les frappes et le jugement.
+//!
+//! [`Play::update`] fait avancer le jeu ; [`Play::draw`] ne fait que montrer l'état. Le mode
+//! partition sera une autre fonction de dessin sur le même état.
+
+use crate::{
+    audio::{Audio, Command},
+    clock::now_ns,
+    gfx::{Align, Canvas, Color, Face},
+    midi_in::Stamped,
+    sim::Sim,
+    store::Settings,
+    theme,
+};
+use rythm_core::{
+    judge::{Feedback, Judge, NoteState, Tier},
+    keys,
+    replay::pack,
+    song::{Compiled, Song},
+    sync::SyncClock,
+    Us,
+};
+use std::sync::{
+    atomic::{AtomicU32, Ordering::Relaxed},
+    Arc,
+};
+
+/// Temps laissé avant le début du morceau.
+const LEAD: Us = 2_000_000;
+/// Les notes ne sont déclarées ratées qu'avec ce retard, au cas où une frappe serait encore en route.
+const SAFETY: Us = 20_000;
+/// Silence après la dernière note, avant les résultats.
+const TAIL: Us = 1_200_000;
+const RECENT: usize = 40;
+
+pub struct Play {
+    pub song: Arc<Song>,
+    pub chart: usize,
+    pub compiled: Compiled,
+    pub judge: Judge,
+    pub events: Vec<(Us, u8, u8)>,
+    pub sim: Option<Sim>,
+    pub failed: bool,
+    id: u32,
+    origin_us: Option<f64>,
+    now: Us,
+    first: usize,
+    range: (u8, u8),
+    geometry: Vec<(f32, f32)>,
+    /// Dernier effet par touche : (heure, couleur).
+    flashes: [(Us, Color); 128],
+    verdict: Option<(Us, Tier, Us)>,
+    ghost_at: Us,
+    recent: [(Us, Us); RECENT],
+    recent_at: usize,
+}
+
+impl Play {
+    pub fn start(song: Arc<Song>, chart: usize, audio: &Audio, sim: Option<Sim>) -> Play {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let id = NEXT.fetch_add(1, Relaxed);
+        let compiled = song.compile(chart);
+        let judge = Judge::new(&compiled);
+        let sounds = Arc::new(compiled.backing.clone());
+        audio.shared.commands.force_push(Command::Play { id, sounds, lead: LEAD });
+        let (lo, hi) = song.charts[chart].range();
+        let range = keys::display_range(lo, hi);
+        Play {
+            geometry: (0..128u8).map(|p| if (range.0..=range.1).contains(&p) { keys::geometry(p, range) } else { (0.0, 0.0) }).collect(),
+            events: Vec::with_capacity(compiled.notes.len() * 3),
+            song,
+            chart,
+            compiled,
+            judge,
+            sim,
+            failed: false,
+            id,
+            origin_us: None,
+            now: -LEAD,
+            first: 0,
+            range,
+            flashes: [(Us::MIN / 2, theme::IVORY); 128],
+            verdict: None,
+            ghost_at: Us::MIN / 2,
+            recent: [(Us::MIN / 2, 0); RECENT],
+            recent_at: 0,
+        }
+    }
+
+    /// Traite les frappes reçues depuis la dernière image, puis fait avancer le temps.
+    pub fn update(&mut self, audio: &Audio, clock: &SyncClock, inputs: &[Stamped], settings: &Settings) {
+        while let Some((id, origin)) = audio.shared.started.pop() {
+            if id == self.id {
+                self.origin_us = Some(origin);
+            }
+        }
+        let Some(origin) = self.origin_us else { return };
+        let origin = origin.round() as Us;
+        let host = now_ns();
+        let Some(media) = clock.media_at(host) else { return };
+        self.now = media - origin;
+        // Le piano simulé joue exactement sur le son : le décalage du joueur ne le concerne pas.
+        let offset = if self.sim.is_some() { 0 } else { settings.input_offset_ms as Us * 1000 };
+        if let Some(sim) = &self.sim {
+            sim.origin_ns.store(host - self.now * 1000, Relaxed);
+        }
+        if self.failed {
+            return;
+        }
+        for i in inputs {
+            if let Some(m) = clock.media_at(i.at_ns) {
+                let t = m - origin - offset;
+                self.judge.event(t, i.event);
+                self.events.push(pack(t, i.event));
+            }
+        }
+        self.judge.advance(self.now - offset - SAFETY);
+        for k in 0..self.judge.feedback.len() {
+            self.react(self.judge.feedback[k]);
+        }
+        self.judge.feedback.clear();
+        if settings.health_bar && self.judge.health() <= 0.0 {
+            self.failed = true;
+        }
+    }
+
+    fn react(&mut self, f: Feedback) {
+        match f {
+            Feedback::Hit { note, tier, error } => {
+                self.verdict = Some((self.now, tier, error));
+                self.flashes[self.compiled.notes[note].pitch as usize] = (self.now, theme::tier(tier));
+                self.recent[self.recent_at] = (self.now, error);
+                self.recent_at = (self.recent_at + 1) % RECENT;
+            }
+            Feedback::Miss { .. } => self.verdict = Some((self.now, Tier::Miss, 0)),
+            Feedback::Ghost { pitch } => {
+                self.flashes[pitch as usize] = (self.now, theme::ALERT);
+                self.ghost_at = self.now;
+            }
+            Feedback::HoldDone { .. } | Feedback::HoldDropped { .. } => {}
+        }
+    }
+
+    pub fn over(&self) -> bool {
+        self.failed || (self.judge.finished() && self.now > self.compiled.end + TAIL)
+    }
+
+    pub fn draw(&mut self, c: &mut Canvas, down: &[bool; 128], settings: &Settings, connected: bool) {
+        let s = c.height / 1080.0;
+        let (w, h) = (c.width, c.height);
+        let now = self.now + settings.visual_offset_ms as Us * 1000;
+        let window = settings.scroll_ms as Us * 1000;
+
+        let whites = keys::white_count(self.range) as f32;
+        let key_w = (w / whites).min(74.0 * s);
+        let field_w = key_w * whites;
+        let x0 = ((w - field_w) / 2.0).round();
+        let key_h = (key_w * 5.2).clamp(110.0 * s, 210.0 * s);
+        let top = 92.0 * s;
+        let hit_y = h - key_h;
+        let speed = (hit_y - top) / window as f32;
+        let y_of = |t: Us| hit_y - (t - now) as f32 * speed;
+
+        // Fond : couloirs des touches noires, puis séparations d'octave.
+        c.rect(x0, top, field_w, hit_y - top, 0.0, theme::PANEL);
+        for p in self.range.0..=self.range.1 {
+            let (kx, kw) = self.geometry[p as usize];
+            let (x, lane) = (x0 + kx * key_w, kw * key_w);
+            if keys::is_black(p) {
+                c.rect(x, top, lane, hit_y - top, 0.0, theme::LACQUER.alpha(0.55));
+            } else if p % 12 == 0 || p % 12 == 5 {
+                c.rect(x.round(), top, 1.0, hit_y - top, 0.0, if p % 12 == 0 { theme::MUTED.alpha(0.45) } else { theme::LINE });
+            }
+            if down[p as usize] {
+                c.shape(x, hit_y - 260.0 * s, lane, 260.0 * s, 0.0, 1.0, theme::IVORY.alpha(0.0), theme::IVORY.alpha(0.13));
+            }
+        }
+        let at = self.compiled.beats.partition_point(|b| b.time < now);
+        for b in self.compiled.beats[at..].iter().take_while(|b| b.time < now + window) {
+            c.rect(x0, y_of(b.time).round(), field_w, 1.0, 0.0, theme::MUTED.alpha(if b.downbeat { 0.38 } else { 0.12 }));
+        }
+
+        // Notes : blanches d'abord, noires par-dessus.
+        while self.first < self.compiled.notes.len() && self.compiled.notes[self.first].end < now - 500_000 {
+            self.first += 1;
+        }
+        for black in [false, true] {
+            for i in self.first..self.compiled.notes.len() {
+                let n = self.compiled.notes[i];
+                if n.start > now + window {
+                    break;
+                }
+                if keys::is_black(n.pitch) != black {
+                    continue;
+                }
+                let state = self.judge.state(i);
+                let holding = state == NoteState::Holding || state == NoteState::HoldDone;
+                if state == NoteState::Hit || (holding && n.end <= now) {
+                    continue;
+                }
+                let (kx, kw) = self.geometry[n.pitch as usize];
+                let gap = if black { 0.0 } else { (key_w * 0.05).max(1.0) };
+                let (x, lane) = (x0 + kx * key_w + gap, kw * key_w - 2.0 * gap);
+                let bottom = if holding { hit_y } else { y_of(n.start) };
+                let y = y_of(n.end).min(bottom - 10.0 * s).max(top);
+                if bottom <= top {
+                    continue;
+                }
+                let bottom = bottom.min(hit_y);
+                let mut color = theme::hand(n.hand);
+                if black {
+                    color = color.mix(theme::LACQUER, 0.30);
+                }
+                match state {
+                    NoteState::Missed | NoteState::HoldDropped => color = color.mix(theme::PANEL, 0.72),
+                    NoteState::Holding | NoteState::HoldDone => color = color.mix(theme::IVORY, 0.35),
+                    _ => {}
+                }
+                let r = (key_w * 0.16).min(7.0 * s);
+                c.rect(x - 1.0, y - 1.0, lane + 2.0, bottom - y + 2.0, r + 1.0, theme::LACQUER.alpha(0.8));
+                c.shape(x, y, lane, bottom - y, r, 1.0, color.mix(theme::LACQUER, 0.22), color);
+                // Une attaque claire en bas : c'est elle qu'on aligne sur le feutre.
+                if state == NoteState::Waiting {
+                    c.rect(x + r * 0.5, bottom - 4.0 * s, lane - r, 3.0 * s, 1.5 * s, theme::IVORY.alpha(0.85));
+                    if settings.note_names && lane > 22.0 * s && bottom - y > 26.0 * s {
+                        let name = keys::name(n.pitch);
+                        c.text(x + lane / 2.0, bottom - 11.0 * s, 16.0 * s, Face::Bold, Align::Center, theme::EBONY, name.trim_end_matches(char::is_numeric));
+                    }
+                }
+            }
+        }
+
+        self.draw_keyboard(c, down, now, (x0, hit_y, key_w, key_h, s), settings);
+        self.draw_center(c, now, (w / 2.0, top + (hit_y - top) * 0.34, s));
+        self.draw_header(c, now, (w, top, s), settings, connected);
+    }
+
+    fn draw_keyboard(&self, c: &mut Canvas, down: &[bool; 128], now: Us, (x0, y, key_w, key_h, s): (f32, f32, f32, f32, f32), settings: &Settings) {
+        let glow = |p: u8| {
+            let (t, color) = self.flashes[p as usize];
+            (1.0 - (now - t).max(0) as f32 / 260_000.0, color)
+        };
+        for black in [false, true] {
+            for p in (self.range.0..=self.range.1).filter(|&p| keys::is_black(p) == black) {
+                let (kx, kw) = self.geometry[p as usize];
+                let (x, lane) = (x0 + kx * key_w, kw * key_w);
+                let len = if black { key_h * 0.62 } else { key_h };
+                let (k, color) = glow(p);
+                let mut base = if black { theme::EBONY } else { theme::IVORY };
+                if down[p as usize] {
+                    base = base.mix(if k > 0.0 { color } else { theme::BRASS }, if black { 0.75 } else { 0.55 });
+                }
+                let shade = if black { base.mix(theme::IVORY, 0.12) } else { base.mix(theme::LACQUER, 0.10) };
+                c.rect(x, y, lane, len + 1.0, 0.0, theme::LACQUER);
+                c.shape(x + 0.5, y, lane - 1.0, len, 3.0 * s, 1.0, base, shade);
+                if !black && p % 12 == 0 && key_w > 20.0 * s {
+                    c.text(x + lane / 2.0, y + key_h - 12.0 * s, (key_w * 0.36).min(17.0 * s), Face::Medium, Align::Center, theme::EBONY.alpha(0.7), &keys::name(p));
+                } else if !black && settings.note_names && key_w > 44.0 * s {
+                    let name = keys::name(p);
+                    c.text(x + lane / 2.0, y + key_h - 12.0 * s, 15.0 * s, Face::Medium, Align::Center, theme::EBONY.alpha(0.45), name.trim_end_matches(char::is_numeric));
+                }
+            }
+        }
+        // Le feutre rouge : la ligne à viser.
+        c.rect(x0, y - 4.0 * s, key_w * keys::white_count(self.range) as f32, 7.0 * s, 0.0, theme::FELT);
+        for p in self.range.0..=self.range.1 {
+            let (k, color) = glow(p);
+            if k > 0.0 {
+                let (kx, kw) = self.geometry[p as usize];
+                let (x, lane) = (x0 + kx * key_w, kw * key_w);
+                c.shape(x, y - 14.0 * s, lane, 26.0 * s, 12.0 * s, 22.0 * s, color.alpha(k * 0.9), color.alpha(k * 0.9));
+            }
+        }
+    }
+
+    fn draw_center(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
+        let combo = self.judge.totals.combo;
+        if combo >= 5 {
+            c.text(x, y, 92.0 * s, Face::Bold, Align::Center, theme::IVORY.alpha(0.55), &combo.to_string());
+        }
+        if let Some((t, tier, error)) = self.verdict {
+            let k = 1.0 - (now - t).max(0) as f32 / 700_000.0;
+            if k > 0.0 {
+                c.text(x, y + 52.0 * s, 36.0 * s, Face::Bold, Align::Center, theme::tier(tier).alpha(k * 2.0), tier.label());
+                if tier != Tier::Exact && tier != Tier::Miss {
+                    let side = if error < 0 { "en avance" } else { "en retard" };
+                    c.text(x, y + 82.0 * s, 21.0 * s, Face::Medium, Align::Center, theme::IVORY.alpha(k * 1.4), side);
+                }
+            }
+        }
+        let k = 1.0 - (now - self.ghost_at).max(0) as f32 / 500_000.0;
+        if k > 0.0 {
+            c.text(x, y + 146.0 * s, 22.0 * s, Face::Medium, Align::Center, theme::ALERT.alpha(k * 1.6), "fausse note");
+        }
+        // Barre d'erreur : à gauche en avance, à droite en retard.
+        let (half, by) = (150.0 * s, y + 106.0 * s);
+        c.rect(x - half, by, half * 2.0, 2.0 * s, 0.0, theme::MUTED.alpha(0.35));
+        c.rect(x - 1.0 * s, by - 7.0 * s, 2.0 * s, 16.0 * s, 0.0, theme::IVORY.alpha(0.7));
+        for &(t, error) in &self.recent {
+            let k = 1.0 - (now - t).max(0) as f32 / 4_000_000.0;
+            if k > 0.0 {
+                let dx = error as f32 / 120_000.0 * half;
+                c.rect(x + dx - 1.5 * s, by - 5.0 * s, 3.0 * s, 12.0 * s, 1.0 * s, theme::tier(Tier::of(error)).alpha(k * 0.8));
+            }
+        }
+    }
+
+    fn draw_header(&self, c: &mut Canvas, now: Us, (w, top, s): (f32, f32, f32), settings: &Settings, connected: bool) {
+        c.rect(0.0, 0.0, w, top, 0.0, theme::LACQUER);
+        let progress = (now as f32 / self.compiled.end.max(1) as f32).clamp(0.0, 1.0);
+        c.rect(0.0, top - 3.0 * s, w, 3.0 * s, 0.0, theme::LINE);
+        c.rect(0.0, top - 3.0 * s, w * progress, 3.0 * s, 0.0, theme::BRASS);
+        c.text(32.0 * s, 42.0 * s, 28.0 * s, Face::Bold, Align::Left, theme::IVORY, &self.song.title);
+        let level = &self.song.charts[self.chart].name;
+        if self.sim.is_some() {
+            c.text(32.0 * s, 70.0 * s, 20.0 * s, Face::Medium, Align::Left, theme::BRASS, &format!("{level}, démonstration"));
+        } else if !connected {
+            c.text(32.0 * s, 70.0 * s, 20.0 * s, Face::Medium, Align::Left, theme::ALERT, &format!("{level}, piano débranché"));
+        } else {
+            c.text(32.0 * s, 70.0 * s, 20.0 * s, Face::Medium, Align::Left, theme::MUTED, level);
+        }
+        c.number(w - 32.0 * s, 54.0 * s, 48.0 * s, Face::Bold, Align::Right, theme::IVORY, &thousands(self.judge.score()));
+        c.number(w - 290.0 * s, 54.0 * s, 28.0 * s, Face::Medium, Align::Right, theme::MUTED, &percent(self.judge.accuracy()));
+        if settings.health_bar {
+            let (bw, x) = (320.0 * s, w / 2.0 - 160.0 * s);
+            let k = self.judge.health();
+            c.rect(x, 40.0 * s, bw, 10.0 * s, 5.0 * s, theme::LINE);
+            c.rect(x, 40.0 * s, bw * k, 10.0 * s, 5.0 * s, if k < 0.3 { theme::ALERT } else { theme::IVORY });
+        }
+    }
+}
+
+pub fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('\u{a0}');
+        }
+        out.push(d);
+    }
+    out
+}
+
+pub fn percent(k: f64) -> String {
+    // Tronqué : 99,999 % ne doit pas s'afficher 100 %.
+    format!("{:.2} %", (k * 10_000.0).floor() / 100.0).replace('.', ",")
+}
