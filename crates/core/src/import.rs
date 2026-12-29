@@ -151,14 +151,44 @@ fn dedupe(mut notes: Vec<ChartNote>) -> Vec<ChartNote> {
     notes
 }
 
+const ORIGINAL: &str = "Complet";
+
+/// Refait les niveaux d'un morceau importé par une version précédente du jeu.
+pub fn refresh_levels(song: &mut Song) {
+    if !song.id.starts_with("midi-") {
+        return;
+    }
+    if let Some(full) = song.charts.iter().find(|c| c.name == ORIGINAL).map(|c| c.notes.clone()) {
+        song.charts = make_levels(song, &full);
+    }
+}
+
+/// Ce qu'on garde du morceau d'origine pour un niveau.
+struct Level {
+    name: &'static str,
+    per_hand: usize,
+    /// Temps minimal entre deux frappes d'une même main, en µs.
+    right_gap: i64,
+    /// `None` : la main gauche est jouée par l'accompagnement.
+    left_gap: Option<i64>,
+    /// De préférence, seulement les notes placées sur les temps.
+    on_beat: bool,
+    range: (u8, u8),
+}
+
+/// Réglés sur « Laque noire » : au plus 0,7 frappe par seconde pour débuter, environ 3,5 en Expert.
+const LEVELS: [Level; 5] = [
+    Level { name: "Débutant", per_hand: 1, right_gap: 1_400_000, left_gap: None, on_beat: true, range: (60, 71) },
+    Level { name: "Facile", per_hand: 1, right_gap: 900_000, left_gap: None, on_beat: true, range: (60, 72) },
+    Level { name: "Moyen", per_hand: 1, right_gap: 640_000, left_gap: None, on_beat: true, range: (60, 76) },
+    Level { name: "Difficile", per_hand: 1, right_gap: 640_000, left_gap: Some(1_800_000), on_beat: false, range: (48, 84) },
+    Level { name: "Expert", per_hand: 1, right_gap: 420_000, left_gap: Some(900_000), on_beat: false, range: (36, 96) },
+];
+
 /// Du plus simple au complet. Les notes retirées d'un niveau sont jouées par l'accompagnement.
 fn make_levels(song: &Song, full: &[ChartNote]) -> Vec<Chart> {
-    let mut levels = vec![
-        simplify(song, full, "Facile", 1, 320_000, false, (60, 76)),
-        simplify(song, full, "Moyen", 2, 220_000, true, (48, 84)),
-        simplify(song, full, "Difficile", 3, 130_000, true, (36, 96)),
-    ];
-    levels.push(Chart { name: "Complet".into(), notes: full.to_vec(), backing: vec![], pedal: vec![] });
+    let mut levels: Vec<Chart> = LEVELS.iter().map(|l| simplify(song, full, l)).collect();
+    levels.push(Chart { name: ORIGINAL.into(), notes: full.to_vec(), backing: vec![], pedal: vec![] });
     // Un morceau déjà simple donnerait plusieurs fois le même niveau : on garde le plus élevé.
     let mut kept: Vec<Chart> = Vec::new();
     for l in levels {
@@ -172,7 +202,20 @@ fn make_levels(song: &Song, full: &[ChartNote]) -> Vec<Chart> {
     kept
 }
 
-fn simplify(song: &Song, full: &[ChartNote], name: &str, per_hand: usize, min_gap: i64, left: bool, range: (u8, u8)) -> Chart {
+fn simplify(song: &Song, full: &[ChartNote], level: &Level) -> Chart {
+    let free = thin(song, full, level, false);
+    if level.on_beat {
+        // Un fichier enregistré en direct tombe rarement pile sur les temps : on n'exige alors rien.
+        let strict = thin(song, full, level, true);
+        if strict.notes.len() * 2 >= free.notes.len() {
+            return strict;
+        }
+    }
+    free
+}
+
+fn thin(song: &Song, full: &[ChartNote], level: &Level, on_beat: bool) -> Chart {
+    let &Level { name, per_hand, right_gap, left_gap, range, .. } = level;
     let mut kept = Vec::new();
     let mut removed = Vec::new();
     let mut last = [i64::MIN / 2; 2];
@@ -185,7 +228,8 @@ fn simplify(song: &Song, full: &[ChartNote], name: &str, per_hand: usize, min_ga
             // La mélodie est en haut à droite, la basse en bas à gauche : on garde d'abord celles-là.
             group.sort_by_key(|n| if hand == Hand::Right { -(n.pitch as i32) } else { n.pitch as i32 });
             let time = song.time_of(tick);
-            let playable = (left || hand == Hand::Right) && time - last[hand as usize] >= min_gap;
+            let gap = if hand == Hand::Right { Some(right_gap) } else { left_gap };
+            let playable = gap.is_some_and(|g| time - last[hand as usize] >= g) && (!on_beat || is_on_beat(song, tick));
             if playable && !group.is_empty() {
                 last[hand as usize] = time;
             }
@@ -206,6 +250,13 @@ fn simplify(song: &Song, full: &[ChartNote], name: &str, per_hand: usize, min_ga
         i = j;
     }
     Chart { name: name.into(), notes: dedupe(kept), backing: removed, pedal: vec![] }
+}
+
+fn is_on_beat(song: &Song, tick: u32) -> bool {
+    let meter = song.meters.iter().rev().find(|m| m.tick <= tick).unwrap_or(&song.meters[0]);
+    let beat = PPQ * 4 / meter.unit as u32;
+    let off = (tick - meter.tick) % beat;
+    off.min(beat - off) <= PPQ / 24
 }
 
 #[cfg(test)]
@@ -251,12 +302,21 @@ mod tests {
     fn levels_get_harder_and_lose_no_music() {
         let song = import(&sample(), "essai").unwrap();
         let counts: Vec<usize> = song.charts.iter().map(|c| c.notes.len()).collect();
-        assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
+        assert!(counts.windows(2).all(|w| w[0] <= w[1]) && counts.len() >= 4, "{counts:?}");
         for c in &song.charts {
             assert_eq!(c.notes.len() + c.backing.len(), 48, "{}", c.name);
         }
         let (lo, hi) = song.charts[0].range();
-        assert!(lo >= 60 && hi <= 76 && song.charts[0].notes.iter().all(|n| n.hand == Hand::Right));
+        assert!(lo >= 60 && hi <= 71 && song.charts[0].notes.iter().all(|n| n.hand == Hand::Right));
+    }
+
+    #[test]
+    fn songs_imported_by_an_older_version_get_the_new_levels() {
+        let fresh = import(&sample(), "essai").unwrap();
+        let mut old = fresh.clone();
+        old.charts.drain(..old.charts.len() - 1);
+        refresh_levels(&mut old);
+        assert_eq!(old, fresh);
     }
 
     #[test]

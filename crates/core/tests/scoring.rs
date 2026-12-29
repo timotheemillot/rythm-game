@@ -108,7 +108,7 @@ fn windows_are_symmetric_and_inclusive() {
 /// Le cœur d'un jeu équitable : la fluidité de l'affichage ne change pas le score.
 #[test]
 fn frame_rate_never_changes_the_score() {
-    let c = builtin()[0].compile(3);
+    let c = builtin()[0].compile(4);
     for seed in 1..=30 {
         let ev = performance(&c, 90 * MS, true, seed);
         let reference = play(&c, &ev);
@@ -197,7 +197,7 @@ fn chords_are_judged_key_by_key() {
 
 #[test]
 fn replay_gives_the_same_score() {
-    let c = builtin()[0].compile(2);
+    let c = builtin()[0].compile(3);
     let ev = performance(&c, 60 * MS, true, 7);
     let live = play(&c, &ev);
     let replay = Replay {

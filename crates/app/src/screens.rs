@@ -121,7 +121,7 @@ pub fn menu(c: &mut Canvas, hits: &mut Hits, songs: &[Arc<Song>], song: usize, c
     c.text(x, 214.0 * s, 44.0 * s, Face::Bold, Align::Left, theme::IVORY, &name);
     let info = format!("{}, {:.0} à la noire, {}:{:02}", sg.composer, bpm, end / 60_000_000, end / 1_000_000 % 60);
     c.text(x, 250.0 * s, 22.0 * s, Face::Medium, Align::Left, theme::MUTED, &info);
-    let row = (148.0 * s).min((c.height - 390.0 * s) / sg.charts.len() as f32);
+    let row = (124.0 * s).min((c.height - 390.0 * s) / sg.charts.len() as f32);
     let mine = store.settings.keyboard_range();
     for (i, ch) in sg.charts.iter().enumerate() {
         let y = 284.0 * s + i as f32 * row;
@@ -130,21 +130,22 @@ pub fn menu(c: &mut Canvas, hits: &mut Hits, songs: &[Arc<Song>], song: usize, c
         let (lo, hi) = ch.range();
         let too_wide = lo < mine.0 || hi > mine.1;
         let ink = if selected { theme::IVORY } else { theme::MUTED };
-        c.text(x + 24.0 * s, y + 38.0 * s, 28.0 * s, Face::Bold, Align::Left, ink, &ch.name);
-        let detail = if too_wide {
-            format!("{} notes, de {} à {} : dépasse ton clavier", ch.notes.len(), keys::name(lo), keys::name(hi))
-        } else {
-            format!("{} notes, de {} à {}", ch.notes.len(), keys::name(lo), keys::name(hi))
-        };
-        c.text(x + 24.0 * s, y + 66.0 * s, 19.0 * s, Face::Medium, Align::Left, if too_wide { theme::ALERT } else { theme::MUTED }, &detail);
-        mini_keyboard(c, x + 24.0 * s, y + 84.0 * s, w - 48.0 * s, row - 112.0 * s, (lo, hi), if selected { theme::BRASS } else { theme::MUTED });
+        c.text(x + 24.0 * s, y + 34.0 * s, 27.0 * s, Face::Bold, Align::Left, ink, &ch.name);
+        let seconds = sg.time_of(ch.notes.last().map_or(0, |n| n.tick)).max(1_000_000) as f64 / 1e6;
+        let speed = format!("{:.1}", ch.notes.len() as f64 / seconds).replace('.', ",");
+        let mut detail = format!("{} notes, {speed} par seconde, de {} à {}", ch.notes.len(), keys::name(lo), keys::name(hi));
+        if too_wide {
+            detail += " : dépasse ton clavier";
+        }
+        c.text(x + 24.0 * s, y + 58.0 * s, 19.0 * s, Face::Medium, Align::Left, if too_wide { theme::ALERT } else { theme::MUTED }, &detail);
+        mini_keyboard(c, x + 24.0 * s, y + 70.0 * s, w - 48.0 * s, row - 94.0 * s, (lo, hi), if selected { theme::BRASS } else { theme::MUTED });
         match store.best(&score_key(sg, i)) {
             Some(b) if !b.failed => {
-                c.number(x + w - 24.0 * s, y + 40.0 * s, 30.0 * s, Face::Bold, Align::Right, ink, &thousands(b.score));
+                c.number(x + w - 24.0 * s, y + 34.0 * s, 30.0 * s, Face::Bold, Align::Right, ink, &thousands(b.score));
                 let line = format!("{}, {}", grade(b.accuracy), percent(b.accuracy));
-                c.text(x + w - 24.0 * s, y + 66.0 * s, 19.0 * s, Face::Medium, Align::Right, theme::MUTED, &line);
+                c.text(x + w - 24.0 * s, y + 58.0 * s, 19.0 * s, Face::Medium, Align::Right, theme::MUTED, &line);
             }
-            _ => c.text(x + w - 24.0 * s, y + 38.0 * s, 19.0 * s, Face::Medium, Align::Right, theme::MUTED, "pas encore joué"),
+            _ => c.text(x + w - 24.0 * s, y + 34.0 * s, 19.0 * s, Face::Medium, Align::Right, theme::MUTED, "pas encore joué"),
         }
         hits.push(([x, y, w, row - 12.0 * s], Hit::Chart(i)));
     }

@@ -22,7 +22,7 @@ Windows peut afficher un avertissement, car le programme n'est pas signé : « I
 | Échap | quitter |
 | F11 | plein écran |
 
-Pour ajouter un morceau, dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à quatre niveaux.
+Pour ajouter un morceau, dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
 
 ## Score
 

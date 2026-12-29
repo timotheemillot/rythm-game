@@ -164,7 +164,11 @@ impl Store {
         paths.sort();
         for p in paths {
             let result = match p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-                Some("json") => fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Song::from_json(&t)),
+                Some("json") => fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| {
+                    let mut song = Song::from_json(&t)?;
+                    import::refresh_levels(&mut song);
+                    Ok(song)
+                }),
                 Some("mid" | "midi") => read_midi(&p),
                 _ => continue,
             };
