@@ -109,7 +109,8 @@ pub struct Judge {
     pub feedback: Vec<Feedback>,
 }
 
-fn is_hold(n: &Note) -> bool {
+/// Vrai si la note doit être tenue.
+pub fn is_hold(n: &Note) -> bool {
     n.end - n.start >= HOLD_MIN
 }
 

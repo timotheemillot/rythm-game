@@ -8,6 +8,7 @@ pub mod import;
 pub mod judge;
 pub mod keys;
 pub mod midi;
+pub mod notation;
 pub mod replay;
 pub mod song;
 pub mod sync;

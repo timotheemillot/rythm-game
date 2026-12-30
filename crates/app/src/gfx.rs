@@ -34,6 +34,8 @@ struct Instance {
 pub enum Face {
     Medium,
     Bold,
+    /// Signes de notation musicale, extraits de Bravura.
+    Music,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -58,7 +60,7 @@ pub struct Canvas {
     pub width: f32,
     pub height: f32,
     batch: Vec<Instance>,
-    fonts: [Font; 2],
+    fonts: [Font; 3],
     glyphs: HashMap<(Face, u32, char), Glyph>,
     pixels: Vec<u8>,
     cursor: [u32; 3],
@@ -72,7 +74,11 @@ impl Canvas {
             width: 1.0,
             height: 1.0,
             batch: Vec::with_capacity(8192),
-            fonts: [font(include_bytes!("../assets/Barlow-Medium.ttf")), font(include_bytes!("../assets/Barlow-SemiBold.ttf"))],
+            fonts: [
+                font(include_bytes!("../assets/Barlow-Medium.ttf")),
+                font(include_bytes!("../assets/Barlow-SemiBold.ttf")),
+                font(include_bytes!("../assets/RythmGameMusic.otf")),
+            ],
             glyphs: HashMap::new(),
             pixels: vec![0; (ATLAS * ATLAS) as usize],
             cursor: [1, 1, 0],
@@ -167,6 +173,25 @@ impl Canvas {
             let w = if c.is_ascii_digit() { cell } else { g.advance };
             self.place(g, x + (w - g.advance) / 2.0, y, color);
             x += w;
+        }
+    }
+
+    /// Signe musical, posé sans arrondi pour rester solidaire des hampes et des barres qui défilent.
+    pub fn music(&mut self, x: f32, y: f32, size: f32, color: Color, sign: char) {
+        let g = self.glyph(Face::Music, size.round().max(6.0) as u32, sign);
+        let rect = [x + g.offset[0], (y + g.offset[1]).round(), g.size[0], g.size[1]];
+        self.batch.push(Instance { rect, uv: g.uv, top: color.0, bottom: color.0, shape: [0.0, 1.0] });
+    }
+
+    pub fn music_width(&mut self, size: f32, sign: char) -> f32 {
+        self.glyph(Face::Music, size.round().max(6.0) as u32, sign).advance
+    }
+
+    /// Prépare tous les signes à cette taille.
+    pub fn warm_music(&mut self, size: f32) {
+        let signs: Vec<char> = self.fonts[Face::Music as usize].chars().keys().copied().collect();
+        for sign in signs {
+            self.music_width(size, sign);
         }
     }
 

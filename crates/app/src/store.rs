@@ -17,9 +17,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    Vertical,
+    Partition,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub view: View,
     pub midi_device: Option<String>,
     /// Nombre de touches du clavier, pour signaler les niveaux trop larges.
     pub keyboard_keys: u8,
@@ -43,6 +50,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            view: View::Vertical,
             midi_device: None,
             keyboard_keys: 88,
             piano_sound: false,

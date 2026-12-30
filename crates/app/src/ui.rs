@@ -3,6 +3,7 @@
 
 use crate::{
     gfx::{Align, Canvas, Face},
+    store::View,
     theme,
 };
 
@@ -19,6 +20,7 @@ pub enum Action {
     Back,
     Restart,
     Pause,
+    View(View),
     Resume,
     FixOffset,
     ResetSettings,

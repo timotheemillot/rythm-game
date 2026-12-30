@@ -4,7 +4,7 @@ use crate::{
     gfx::{Align, Canvas, Color, Face},
     play::{percent, thousands},
     stats::Summary,
-    store::{Record, Settings, Store},
+    store::{Record, Settings, Store, View},
     theme,
     ui::{Action, Style, Ui},
 };
@@ -170,7 +170,21 @@ pub fn menu(c: &mut Canvas, ui: &mut Ui, m: &Menu) {
     }
     let demo = Ui::width(c, 60.0 * s, "Démonstration");
     ui.button(c, [x, by, demo, 60.0 * s], "Démonstration", Style::Normal, Action::Demo);
-    ui.button(c, [x + demo + 16.0 * s, by, w - demo - 16.0 * s, 60.0 * s], "Jouer", Style::Main, Action::Play);
+    // Affichage de la partie : deux moitiés d'un même bouton.
+    let mut vx = x + demo + 16.0 * s;
+    for (label, view) in [("Vertical", View::Vertical), ("Partition", View::Partition)] {
+        let vw = 148.0 * s;
+        let on = store.settings.view == view;
+        let hover = ui.zone([vx, by, vw, 60.0 * s], Action::View(view));
+        c.rect(vx, by, vw, 60.0 * s, 8.0 * s, if on { theme::PANEL_HI } else { theme::PANEL });
+        if on {
+            c.rect(vx + 16.0 * s, by + 53.0 * s, vw - 32.0 * s, 3.0 * s, 1.5 * s, theme::BRASS);
+        }
+        c.text(vx + vw / 2.0, by + 38.0 * s, 24.0 * s, Face::Bold, Align::Center, if on || hover { theme::IVORY } else { theme::MUTED }, label);
+        vx += vw;
+    }
+    vx += 16.0 * s;
+    ui.button(c, [vx, by, x + w - vx, 60.0 * s], "Jouer", Style::Main, Action::Play);
 }
 
 pub struct Results {
@@ -322,7 +336,7 @@ fn option(i: usize, s: &Settings, piano: &Option<String>) -> (&'static str, Stri
         ),
         4 => ("Volume de l'accompagnement", slider(s.backing_volume as i32, "%"), ""),
         5 => ("Volume du piano du jeu", slider(s.piano_volume as i32, "%"), ""),
-        6 => ("Durée visible", slider(s.scroll_ms as i32, "ms"), "Plus court : les notes défilent plus vite. En jeu : la molette."),
+        6 => ("Durée visible", slider(s.scroll_ms as i32, "ms"), "Plus court : les notes défilent plus vite. En jeu : la molette. La partition montre 2,4 fois plus."),
         7 => ("Décalage des frappes", slider(s.input_offset_ms, "ms"), "Joue le « Test de précision » : le jeu te propose la bonne valeur."),
         8 => ("Décalage de l'image", slider(s.visual_offset_ms, "ms"), "À augmenter si les notes semblent arriver après le son."),
         9 => ("Synchronisation verticale", toggle(s.vsync), "« Non » donne la latence la plus faible, avec de légères coupures d'image."),

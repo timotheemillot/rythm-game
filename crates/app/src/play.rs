@@ -1,7 +1,9 @@
 //! Une partie en cours : relie l'horloge du son, les frappes et le jugement.
 //!
 //! [`Play::update`] fait avancer le jeu ; [`Play::draw`] ne fait que montrer l'état. Le mode
-//! partition sera une autre fonction de dessin sur le même état.
+//! partition ([`partition`]) est une autre fonction de dessin sur le même état.
+
+mod partition;
 
 use crate::{
     audio::{Audio, Command},
@@ -9,13 +11,14 @@ use crate::{
     gfx::{Align, Canvas, Color, Face},
     midi_in::Stamped,
     sim::Sim,
-    store::Settings,
+    store::{Settings, View},
     theme,
     ui::{Action, Style, Ui},
 };
 use rythm_core::{
     judge::{Feedback, Judge, NoteState, Tier},
     keys,
+    notation::Score,
     replay::{pack, PAUSE},
     song::{Compiled, Song, Sound, Voice},
     sync::SyncClock,
@@ -59,6 +62,9 @@ pub struct Play {
     ghost_at: Us,
     recent: [(Us, Us); RECENT],
     recent_at: usize,
+    score: Score,
+    /// Taille pour laquelle les signes de musique sont prêts.
+    music_size: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,6 +98,8 @@ impl Play {
         Play {
             geometry: (0..128u8).map(|p| if (range.0..=range.1).contains(&p) { keys::geometry(p, range) } else { (0.0, 0.0) }).collect(),
             events: Vec::with_capacity(compiled.notes.len() * 3),
+            score: Score::new(&song, chart),
+            music_size: 0.0,
             song,
             chart,
             compiled,
@@ -225,6 +233,9 @@ impl Play {
     }
 
     pub fn draw(&mut self, c: &mut Canvas, down: &[bool; 128], settings: &Settings, connected: bool) {
+        if settings.view == View::Partition {
+            return self.draw_partition(c, down, settings, connected);
+        }
         let s = c.height / 1080.0;
         let (w, h) = (c.width, c.height);
         let now = self.now + settings.visual_offset_ms as Us * 1000;
@@ -311,7 +322,13 @@ impl Play {
         }
 
         self.draw_keyboard(c, down, now, (x0, hit_y, key_w, key_h, s), settings);
-        self.draw_center(c, now, (w / 2.0, top + (hit_y - top) * 0.34, s));
+        let (x, y) = (w / 2.0, top + (hit_y - top) * 0.34);
+        if !self.draw_countdown(c, (x, y + 60.0 * s, 200.0 * s)) {
+            self.draw_combo(c, (x, y, 92.0 * s));
+            self.draw_verdict(c, now, (x, y + 52.0 * s, s));
+            self.draw_error_bar(c, now, (x, y + 106.0 * s, s));
+            self.draw_ghost(c, now, (x, y + 146.0 * s, s));
+        }
         self.draw_header(c, now, (w, top, s), settings, connected);
     }
 
@@ -377,38 +394,52 @@ impl Play {
         }
     }
 
-    fn draw_center(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
-        if !self.paused() && self.origin_us.is_some() && self.now < self.resume_at {
+    /// Décompte avant une reprise. Renvoie faux s'il n'y en a pas.
+    fn draw_countdown(&self, c: &mut Canvas, (x, y, size): (f32, f32, f32)) -> bool {
+        let counting = !self.paused() && self.origin_us.is_some() && self.now < self.resume_at;
+        if counting {
             let seconds = ((self.resume_at - self.now + 999_999) / 1_000_000).min(COUNTDOWN / 1_000_000);
-            return c.text(x, y + 60.0 * s, 200.0 * s, Face::Bold, Align::Center, theme::BRASS, &seconds.to_string());
+            c.text(x, y, size, Face::Bold, Align::Center, theme::BRASS, &seconds.to_string());
         }
+        counting
+    }
+
+    fn draw_combo(&self, c: &mut Canvas, (x, y, size): (f32, f32, f32)) {
         let combo = self.judge.totals.combo;
         if combo >= 5 {
-            c.text(x, y, 92.0 * s, Face::Bold, Align::Center, theme::IVORY.alpha(0.55), &combo.to_string());
+            c.text(x, y, size, Face::Bold, Align::Center, theme::IVORY.alpha(0.55), &combo.to_string());
         }
-        if let Some((t, tier, error)) = self.verdict {
-            let k = 1.0 - (now - t).max(0) as f32 / 700_000.0;
-            if k > 0.0 {
-                c.text(x, y + 52.0 * s, 36.0 * s, Face::Bold, Align::Center, theme::tier(tier).alpha(k * 2.0), tier.label());
-                if tier != Tier::Exact && tier != Tier::Miss {
-                    let side = if error < 0 { "en avance" } else { "en retard" };
-                    c.text(x, y + 82.0 * s, 21.0 * s, Face::Medium, Align::Center, theme::IVORY.alpha(k * 1.4), side);
-                }
+    }
+
+    fn draw_verdict(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
+        let Some((t, tier, error)) = self.verdict else { return };
+        let k = 1.0 - (now - t).max(0) as f32 / 700_000.0;
+        if k > 0.0 {
+            c.text(x, y, 36.0 * s, Face::Bold, Align::Center, theme::tier(tier).alpha(k * 2.0), tier.label());
+            if tier != Tier::Exact && tier != Tier::Miss {
+                let side = if error < 0 { "en avance" } else { "en retard" };
+                c.text(x, y + 30.0 * s, 21.0 * s, Face::Medium, Align::Center, theme::IVORY.alpha(k * 1.4), side);
             }
         }
+    }
+
+    fn draw_ghost(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
         let k = 1.0 - (now - self.ghost_at).max(0) as f32 / 500_000.0;
         if k > 0.0 {
-            c.text(x, y + 146.0 * s, 22.0 * s, Face::Medium, Align::Center, theme::ALERT.alpha(k * 1.6), "fausse note");
+            c.text(x, y, 22.0 * s, Face::Medium, Align::Center, theme::ALERT.alpha(k * 1.6), "fausse note");
         }
-        // Barre d'erreur : à gauche en avance, à droite en retard.
-        let (half, by) = (150.0 * s, y + 106.0 * s);
-        c.rect(x - half, by, half * 2.0, 2.0 * s, 0.0, theme::MUTED.alpha(0.35));
-        c.rect(x - 1.0 * s, by - 7.0 * s, 2.0 * s, 16.0 * s, 0.0, theme::IVORY.alpha(0.7));
+    }
+
+    /// Barre d'erreur : à gauche en avance, à droite en retard.
+    fn draw_error_bar(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
+        let half = 150.0 * s;
+        c.rect(x - half, y, half * 2.0, 2.0 * s, 0.0, theme::MUTED.alpha(0.35));
+        c.rect(x - 1.0 * s, y - 7.0 * s, 2.0 * s, 16.0 * s, 0.0, theme::IVORY.alpha(0.7));
         for &(t, error) in &self.recent {
             let k = 1.0 - (now - t).max(0) as f32 / 4_000_000.0;
             if k > 0.0 {
                 let dx = error as f32 / 120_000.0 * half;
-                c.rect(x + dx - 1.5 * s, by - 5.0 * s, 3.0 * s, 12.0 * s, 1.0 * s, theme::tier(Tier::of(error)).alpha(k * 0.8));
+                c.rect(x + dx - 1.5 * s, y - 5.0 * s, 3.0 * s, 12.0 * s, 1.0 * s, theme::tier(Tier::of(error)).alpha(k * 0.8));
             }
         }
     }

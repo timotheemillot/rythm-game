@@ -14,6 +14,8 @@ Windows peut afficher un avertissement, car le programme n'est pas signé : « I
 
 Tout se fait à la souris. Pendant une partie, Échap ou le bouton « Pause » (bouge la souris) ouvre le menu de pause : reprendre après un décompte de 3 secondes, recommencer ou quitter ; la molette change la vitesse de défilement. Au clavier, Entrée valide, Échap revient en arrière (ou met en pause) et F11 passe en plein écran.
 
+Deux affichages, au choix à côté de « Jouer » : **Vertical**, où les notes tombent sur le clavier, et **Partition**, où elles défilent sur des portées jusqu'à la ligne rouge. Le jeu et les scores sont les mêmes. En partition, la traînée de couleur montre la durée à tenir (jaune à la main droite, bleu à la main gauche).
+
 Pour ajouter un morceau, clique sur « Ajouter un fichier MIDI » ou dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
 
 ## Score
@@ -45,4 +47,4 @@ cargo run --release -p rythm-game
 
 [Architecture et décisions](docs/architecture.md) · [Journal des mesures](docs/mesures.md)
 
-Police : [Barlow](https://github.com/jpt/barlow), licence OFL.
+Polices : [Barlow](https://github.com/jpt/barlow) et, pour les signes musicaux, un extrait renommé de [Bravura](https://github.com/steinbergmedia/bravura) (`tools/police_musicale.py`). Licence OFL.

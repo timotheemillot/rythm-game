@@ -507,6 +507,10 @@ impl App {
                 };
                 self.start(demo.then_some(DEMO_JITTER_MS));
             }
+            Action::View(view) => {
+                self.store.settings.view = view;
+                self.store.save_settings();
+            }
             Action::Demo => self.start(Some(DEMO_JITTER_MS)),
             Action::Import => self.pick_file(),
             Action::OpenSettings => {
@@ -543,8 +547,8 @@ impl App {
                 }
             }
             Action::ResetSettings => {
-                let fullscreen = self.store.settings.fullscreen;
-                self.store.settings = Settings { fullscreen, ..Default::default() };
+                let Settings { fullscreen, view, .. } = self.store.settings;
+                self.store.settings = Settings { fullscreen, view, ..Default::default() };
                 if let Some(g) = &mut self.gfx {
                     g.set_vsync(false);
                 }

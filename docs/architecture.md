@@ -36,11 +36,12 @@ carte son ─> audio (relevés d'horloge) ─────> SyncClock : heure →
 9. **La souris d'abord.** Chaque action a un bouton (`ui::Action`). Au clavier, seulement Entrée pour valider, Échap pour revenir, et les flèches ; pas d'aide-mémoire de touches à l'écran.
 10. **Les fausses notes ne coûtent rien** (demande de Tim, règles 2) : comptées et signalées, sans effet sur les points, le combo ou la vie. Conséquence connue : marteler toutes les touches rapporte des points. À revoir avant un classement en ligne.
 11. **La pause recule le morceau de 3 s.** Pendant le décompte, les notes défilent à nouveau jusqu'au point d'arrêt : on reprend en rythme. Les notes déjà jugées le restent et une tenue en cours est acquise. La pause est enregistrée dans la partie (`replay::PAUSE`), le score reste donc recalculable.
+12. **La partition est un second dessin du même état** (`play/partition.rs`). `notation::Score` écrit le niveau une fois au lancement (figures, altérations, silences, ligatures) ; chaque tête garde l'heure exacte de sa note, seule la figure est arrondie. L'espacement suit le temps réel : la vitesse est constante et viser la ligne rouge est aussi juste qu'en vertical.
+13. **Partition simplifiée volontairement** : une voix par portée (la traînée montre la vraie durée quand des notes se chevauchent), ligatures horizontales, une seule armure par morceau. Les notes extrêmes sont écrites à l'octave (8va, 15ma).
 
 ## Prévu
 
 - **Variété des difficultés** (demande de Tim) : la difficulté et l'étendue sont indépendantes. Prévoir des morceaux durs sur peu d'octaves et des morceaux faciles sur beaucoup d'octaves.
-- **Mode partition** : une autre fonction de dessin à côté de `Play::draw`, sur le même état. Ticks, mesures, armure et mains sont déjà dans le format.
 - **Éditeur** : le format JSON se lit et s'écrit sans perte, et `Song::validate` refuse un morceau incohérent.
 - **Pédale** : déjà enregistrée dans les parties ; `Chart::pedal` attend la piste.
 

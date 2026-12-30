@@ -50,6 +50,7 @@ jobs:
           cp target/release/rythm-game.exe README.md rythm-game/
           cp verification/88-touches/ecran.png rythm-game/capture.png
           cp crates/app/assets/OFL.txt rythm-game/licence-police-Barlow.txt
+          cp crates/app/assets/OFL-musique.txt rythm-game/licence-signes-musicaux.txt
       - uses: actions/upload-artifact@v7
         with:
           name: rythm-game-windows
