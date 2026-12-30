@@ -18,7 +18,8 @@ for name, reglages, args in [
     ("partage", {"audio_mode": "Shared"}, ["precision", "0", "0"]),
     ("exclusif", {"audio_mode": "Exclusive", "piano_sound": True}, ["precision", "1", "0"]),
     ("pause", {}, ["precision", "0", "0", "5300"]),
-    ("partition", {"view": "Partition"}, ["laque-noire", "3", "0"]),
+    ("partition", {"view": "Partition"}, ["grand-large", "4", "0"]),
+    ("mecanique", {}, ["petite-mecanique", "4", "0"]),
     ("88-touches", {}, ["laque-noire", "4", "0"]),
 ]:
     data = out.resolve() / name

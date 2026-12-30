@@ -16,6 +16,8 @@ Tout se fait à la souris. Pendant une partie, Échap ou le bouton « Pause » (
 
 Deux affichages, au choix à côté de « Jouer » : **Vertical**, où les notes tombent sur le clavier, et **Partition**, où elles défilent sur des portées jusqu'à la ligne rouge. Le jeu et les scores sont les mêmes. En partition, la traînée de couleur montre la durée à tenir (jaune à la main droite, bleu à la main gauche).
 
+Morceaux fournis, de cinq niveaux chacun : **Laque noire** (de cinq touches au clavier entier), **Petite mécanique** (rapide, dans une seule octave) et **Grand large** (valse lente, sur presque tout le clavier). Le **Test de précision** sert à régler ton décalage.
+
 Pour ajouter un morceau, clique sur « Ajouter un fichier MIDI » ou dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
 
 ## Score

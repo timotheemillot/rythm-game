@@ -38,10 +38,10 @@ carte son ─> audio (relevés d'horloge) ─────> SyncClock : heure →
 11. **La pause recule le morceau de 3 s.** Pendant le décompte, les notes défilent à nouveau jusqu'au point d'arrêt : on reprend en rythme. Les notes déjà jugées le restent et une tenue en cours est acquise. La pause est enregistrée dans la partie (`replay::PAUSE`), le score reste donc recalculable.
 12. **La partition est un second dessin du même état** (`play/partition.rs`). `notation::Score` écrit le niveau une fois au lancement (figures, altérations, silences, ligatures) ; chaque tête garde l'heure exacte de sa note, seule la figure est arrondie. L'espacement suit le temps réel : la vitesse est constante et viser la ligne rouge est aussi juste qu'en vertical.
 13. **Partition simplifiée volontairement** : une voix par portée (la traînée montre la vraie durée quand des notes se chevauchent), ligatures horizontales, une seule armure par morceau. Les notes extrêmes sont écrites à l'octave (8va, 15ma).
+14. **La difficulté et l'étendue sont indépendantes** (demande de Tim). « Petite mécanique » : rapide, dans une octave à tous les niveaux. « Grand large » : lent, sur près de quatre octaves dès le niveau Débutant. Tout nouveau morceau garde l'échelle de vitesse de « Laque noire » (0,7 à 3 notes/s), vérifiée par les tests de `compose.rs`.
 
 ## Prévu
 
-- **Variété des difficultés** (demande de Tim) : la difficulté et l'étendue sont indépendantes. Prévoir des morceaux durs sur peu d'octaves et des morceaux faciles sur beaucoup d'octaves.
 - **Éditeur** : le format JSON se lit et s'écrit sans perte, et `Song::validate` refuse un morceau incohérent.
 - **Pédale** : déjà enregistrée dans les parties ; `Chart::pedal` attend la piste.
 
