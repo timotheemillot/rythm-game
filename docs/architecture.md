@@ -33,8 +33,11 @@ carte son ─> audio (relevés d'horloge) ─────> SyncClock : heure →
 7. **Positions en ticks dans les fichiers**, temps réel calculé au chargement. Nécessaire pour la partition et l'éditeur.
 8. **Un score est lié à l'empreinte du niveau et à la version des règles** (`replay::RULES`). Changer le jugement impose d'augmenter `RULES`.
 
+9. **La souris d'abord.** Chaque action a un bouton (`ui::Action`). Au clavier, seulement Entrée pour valider, Échap pour revenir, et les flèches ; pas d'aide-mémoire de touches à l'écran.
+
 ## Prévu
 
+- **Variété des difficultés** (demande de Tim) : la difficulté et l'étendue sont indépendantes. Prévoir des morceaux durs sur peu d'octaves et des morceaux faciles sur beaucoup d'octaves.
 - **Mode partition** : une autre fonction de dessin à côté de `Play::draw`, sur le même état. Ticks, mesures, armure et mains sont déjà dans le format.
 - **Éditeur** : le format JSON se lit et s'écrit sans perte, et `Song::validate` refuse un morceau incohérent.
 - **Pédale** : déjà enregistrée dans les parties ; `Chart::pedal` attend la piste.

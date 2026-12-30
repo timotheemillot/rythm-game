@@ -12,6 +12,7 @@ mod sim;
 mod stats;
 mod store;
 mod theme;
+mod ui;
 
 use audio::{Audio, Command, Mode};
 use clock::now_ns;
@@ -25,21 +26,23 @@ use rythm_core::{
     song::Song,
     sync::SyncClock,
 };
-use screens::{Diagnostics, Hit, Hits, Results, Status, OPTIONS};
+use screens::{Diagnostics, Results, Status, OPTIONS};
 use sim::Sim;
 use stats::Series;
 use std::{
-    sync::{atomic::Ordering::Relaxed, Arc},
+    path::PathBuf,
+    sync::{atomic::Ordering::Relaxed, Arc, Mutex},
     time::{Duration, Instant},
 };
 use store::{log, Record, Settings, Store};
+use ui::{Action, Ui};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{ElementState, MouseButton, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
-    window::{Fullscreen, Window, WindowId},
+    window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
 enum Screen {
@@ -55,6 +58,9 @@ struct Bench {
     chart: usize,
     jitter_ms: i64,
 }
+
+/// Imprécision du piano simulé dans les démonstrations, pour qu'elles aient l'air humaines.
+const DEMO_JITTER_MS: i64 = 12;
 
 struct App {
     window: Option<Arc<Window>>,
@@ -73,8 +79,14 @@ struct App {
     inputs: Vec<Stamped>,
     last_key: Option<(u8, u8)>,
     message: Option<(String, bool, Instant)>,
-    hits: Hits,
-    mouse: (f32, f32),
+    ui: Ui,
+    hand_cursor: bool,
+    /// Pendant une partie, la souris et les boutons n'apparaissent que si on la bouge.
+    mouse_moved: Option<Instant>,
+    song_scroll: usize,
+    wheel: f32,
+    /// Fichier choisi dans la fenêtre de Windows, ouverte sur un autre fil.
+    picked: Arc<Mutex<Option<PathBuf>>>,
     frames: Series,
     input_latency: Series,
     /// Attente de l'écran, et envoi de l'image : pour savoir d'où vient une lenteur.
@@ -100,6 +112,7 @@ impl App {
         self.waits.clear();
         self.submits.clear();
         self.screen = Screen::Play(Box::new(Play::start(song, self.chart, &self.audio, sim)));
+        self.mouse_moved = None;
         if let Some(w) = &self.window {
             w.set_cursor_visible(false);
         }
@@ -220,14 +233,37 @@ impl App {
 
         let playing = matches!(self.screen, Screen::Play(_));
         if let Some(target) = target {
-            self.hits.clear();
+            self.ui.begin();
             let c = &mut gfx.canvas;
             self.message.take_if(|m| m.2.elapsed() > Duration::from_secs(6));
             let status = Status { piano: self.connected.clone(), midi_error: self.midi_error.clone(), message: self.message.as_ref().map(|m| (m.0.clone(), m.1)) };
             match &mut self.screen {
-                Screen::Play(p) => p.draw(c, &self.down, &self.store.settings, self.connected.is_some()),
-                Screen::Menu => screens::menu(c, &mut self.hits, &self.songs, self.song, self.chart, &self.store, &status),
-                Screen::Results(r) => screens::results(c, r),
+                Screen::Play(p) => {
+                    p.draw(c, &self.down, &self.store.settings, self.connected.is_some());
+                    if self.mouse_moved.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+                        self.mouse_moved = None;
+                        if let Some(w) = &self.window {
+                            w.set_cursor_visible(false);
+                        }
+                    }
+                    if self.mouse_moved.is_some() {
+                        p.draw_buttons(c, &mut self.ui);
+                    }
+                }
+                Screen::Menu => {
+                    let last = self.songs.len().saturating_sub(screens::visible_songs(c.height));
+                    self.song_scroll = self.song_scroll.min(last);
+                    let menu = screens::Menu {
+                        songs: &self.songs,
+                        song: self.song,
+                        chart: self.chart,
+                        scroll: self.song_scroll,
+                        store: &self.store,
+                        status: &status,
+                    };
+                    screens::menu(c, &mut self.ui, &menu);
+                }
+                Screen::Results(r) => screens::results(c, &mut self.ui, r),
                 Screen::Settings => {
                     if self.diagnostics.as_ref().is_none_or(|d| d.0.elapsed() > Duration::from_millis(250)) {
                         let (frame, shared) = (self.frames.summary(), &self.audio.shared);
@@ -246,7 +282,14 @@ impl App {
                         self.diagnostics = Some((Instant::now(), d));
                     }
                     let d = &self.diagnostics.as_ref().unwrap().1;
-                    screens::settings(&mut gfx.canvas, &mut self.hits, &self.store.settings, self.option, &status, d);
+                    screens::settings(&mut gfx.canvas, &mut self.ui, &self.store.settings, self.option, &status, d);
+                }
+            }
+            let hand = self.ui.drag.is_some() || self.ui.under_mouse().is_some();
+            if hand != self.hand_cursor {
+                self.hand_cursor = hand;
+                if let Some(w) = &self.window {
+                    w.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default });
                 }
             }
             let before = now_ns();
@@ -268,6 +311,12 @@ impl App {
         if !playing && !matches!(self.screen, Screen::Settings) {
             std::thread::sleep(Duration::from_millis(4));
         }
+        let picked = self.picked.lock().unwrap().take();
+        if let Some(path) = picked {
+            if matches!(self.screen, Screen::Menu) {
+                self.import(&path);
+            }
+        }
         if matches!(&self.screen, Screen::Play(p) if p.over()) {
             self.finish(event_loop);
         }
@@ -282,11 +331,45 @@ impl App {
         self.midi.choose(s.midi_device.clone());
     }
 
+    fn slider(&self, i: usize) -> i32 {
+        let s = &self.store.settings;
+        match i {
+            4 => s.backing_volume as i32,
+            5 => s.piano_volume as i32,
+            6 => s.scroll_ms as i32,
+            7 => s.input_offset_ms,
+            _ => s.visual_offset_ms,
+        }
+    }
+
+    /// Change un réglage à glissière sans l'enregistrer.
+    fn set_slider(&mut self, i: usize, v: i32) {
+        let Some((lo, hi, _)) = screens::slider_range(i) else { return };
+        let v = v.clamp(lo, hi);
+        let s = &mut self.store.settings;
+        match i {
+            4 => s.backing_volume = v as u32,
+            5 => s.piano_volume = v as u32,
+            6 => s.scroll_ms = v as u32,
+            7 => s.input_offset_ms = v,
+            _ => s.visual_offset_ms = v,
+        }
+    }
+
+    fn drag(&mut self) {
+        if let Some((i, rect)) = self.ui.drag {
+            let Some((lo, hi, step)) = screens::slider_range(i) else { return };
+            let raw = lo as f32 + ui::along(rect, self.ui.mouse.0) * (hi - lo) as f32;
+            self.set_slider(i, (raw / step as f32).round() as i32 * step);
+            self.apply_settings();
+        }
+    }
+
     fn change_option(&mut self, i: usize, by: i32) {
         let s = &mut self.store.settings;
-        let step = |v: u32, by: i32, size: i32, lo: i32, hi: i32| (v as i32 + by * size).clamp(lo, hi) as u32;
         match i {
-            0 if !self.devices.is_empty() => {
+            0 if self.devices.is_empty() => {}
+            0 => {
                 let at = self.connected.as_ref().and_then(|c| self.devices.iter().position(|d| d == c)).unwrap_or(0) as i32;
                 let n = self.devices.len() as i32;
                 s.midi_device = Some(self.devices[(at + by).rem_euclid(n) as usize].clone());
@@ -302,11 +385,11 @@ impl App {
                 let at = modes.iter().position(|&m| m == s.audio_mode).unwrap_or(0) as i32;
                 s.audio_mode = modes[(at + by).rem_euclid(3) as usize];
             }
-            4 => s.backing_volume = step(s.backing_volume, by, 5, 0, 100),
-            5 => s.piano_volume = step(s.piano_volume, by, 5, 0, 100),
-            6 => s.scroll_ms = step(s.scroll_ms, by, 100, 400, 4000),
-            7 => s.input_offset_ms = (s.input_offset_ms + by).clamp(-300, 300),
-            8 => s.visual_offset_ms = (s.visual_offset_ms + by).clamp(-300, 300),
+            4..=8 => {
+                let (_, _, step) = screens::slider_range(i).expect("réglage à glissière");
+                let v = self.slider(i) + by * step;
+                self.set_slider(i, v);
+            }
             9 => {
                 s.vsync = !s.vsync;
                 let on = s.vsync;
@@ -317,8 +400,7 @@ impl App {
             }
             10 => return self.toggle_fullscreen(),
             11 => s.health_bar = !s.health_bar,
-            12 => s.note_names = !s.note_names,
-            _ => {}
+            _ => s.note_names = !s.note_names,
         }
         self.apply_settings();
         self.store.save_settings();
@@ -337,11 +419,15 @@ impl App {
         self.song = i.min(self.songs.len().saturating_sub(1));
         let last = self.songs.get(self.song).map_or(0, |s| s.charts.len() - 1);
         self.chart = self.chart.min(last);
+        if let Some(g) = &self.gfx {
+            // Garde le morceau choisi visible dans la liste.
+            let visible = screens::visible_songs(g.canvas.height);
+            self.song_scroll = self.song_scroll.clamp((self.song + 1).saturating_sub(visible), self.song);
+        }
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, key: &Key, repeat: bool) {
         let named = |k: NamedKey| *key == Key::Named(k);
-        let letter = |l: &str| matches!(key, Key::Character(c) if c.eq_ignore_ascii_case(l));
         if named(NamedKey::F11) && !repeat {
             return self.toggle_fullscreen();
         }
@@ -354,17 +440,8 @@ impl App {
                     self.chart = (self.chart as i32 + vertical).rem_euclid(charts) as usize;
                 } else if horizontal != 0 && !self.songs.is_empty() {
                     self.select_song((self.song as i32 + horizontal).rem_euclid(self.songs.len() as i32) as usize);
-                } else if repeat {
-                } else if named(NamedKey::Enter) {
-                    self.start(None);
-                } else if letter("d") {
-                    self.start(Some(12));
-                } else if letter("r") {
-                    self.frames.clear();
-                    self.input_latency.clear();
-                    self.screen = Screen::Settings;
-                } else if named(NamedKey::Escape) {
-                    event_loop.exit();
+                } else if named(NamedKey::Enter) && !repeat {
+                    self.act(event_loop, Action::Play);
                 }
             }
             Screen::Settings => {
@@ -372,39 +449,59 @@ impl App {
                     self.option = (self.option as i32 + vertical).rem_euclid(OPTIONS as i32) as usize;
                 } else if horizontal != 0 {
                     self.change_option(self.option, horizontal);
-                } else if named(NamedKey::Enter) && self.option == OPTIONS - 1 && !repeat {
-                    let fullscreen = self.store.settings.fullscreen;
-                    self.store.settings = Settings { fullscreen, ..Default::default() };
-                    if let Some(g) = &mut self.gfx {
-                        g.set_vsync(false);
-                    }
-                    self.apply_settings();
-                    self.store.save_settings();
-                } else if named(NamedKey::Escape) && !repeat {
-                    self.screen = Screen::Menu;
+                } else if (named(NamedKey::Escape) || named(NamedKey::Enter)) && !repeat {
+                    self.act(event_loop, Action::Back);
                 }
             }
-            Screen::Play(p) => {
+            Screen::Play(_) => {
                 if vertical != 0 {
                     // Haut : plus vite, donc moins longtemps à l'écran. Enregistré en fin de partie :
                     // écrire sur le disque maintenant pourrait provoquer un à-coup.
-                    let s = &mut self.store.settings;
-                    s.scroll_ms = (s.scroll_ms as i32 + vertical * 100).clamp(400, 4000) as u32;
+                    self.set_slider(6, self.slider(6) + vertical * 100);
                 } else if named(NamedKey::Escape) && !repeat {
-                    self.leave_play();
-                    self.screen = Screen::Menu;
-                } else if letter("r") && !repeat && p.sim.is_none() {
-                    self.start(None);
+                    self.act(event_loop, Action::Back);
                 }
             }
-            Screen::Results(r) => {
-                if repeat {
-                } else if named(NamedKey::Escape) {
-                    self.screen = Screen::Menu;
+            Screen::Results(_) if repeat => {}
+            Screen::Results(_) => {
+                if named(NamedKey::Escape) {
+                    self.act(event_loop, Action::Back);
                 } else if named(NamedKey::Enter) {
-                    let demo = r.demo.then_some(12);
-                    self.start(demo);
-                } else if letter("c") {
+                    self.act(event_loop, Action::Play);
+                }
+            }
+        }
+    }
+
+    /// Exécute l'action d'un bouton, ou de la touche équivalente.
+    fn act(&mut self, event_loop: &ActiveEventLoop, action: Action) {
+        match action {
+            Action::Song(i) => self.select_song(i),
+            Action::Chart(i) => self.chart = i,
+            Action::Play | Action::Restart => {
+                let demo = match &self.screen {
+                    Screen::Results(r) => r.demo,
+                    Screen::Play(p) => p.sim.is_some(),
+                    _ => false,
+                };
+                self.start(demo.then_some(DEMO_JITTER_MS));
+            }
+            Action::Demo => self.start(Some(DEMO_JITTER_MS)),
+            Action::Import => self.pick_file(),
+            Action::OpenSettings => {
+                self.frames.clear();
+                self.input_latency.clear();
+                self.screen = Screen::Settings;
+            }
+            Action::Quit => event_loop.exit(),
+            Action::Back => {
+                if matches!(self.screen, Screen::Play(_)) {
+                    self.leave_play();
+                }
+                self.screen = Screen::Menu;
+            }
+            Action::FixOffset => {
+                if let Screen::Results(r) = &mut self.screen {
                     if let Some(o) = r.suggestion() {
                         (r.offset_ms, r.offset_applied) = (o, true);
                         self.store.settings.input_offset_ms = o.clamp(-300, 300);
@@ -412,19 +509,84 @@ impl App {
                     }
                 }
             }
+            Action::ResetSettings => {
+                let fullscreen = self.store.settings.fullscreen;
+                self.store.settings = Settings { fullscreen, ..Default::default() };
+                if let Some(g) = &mut self.gfx {
+                    g.set_vsync(false);
+                }
+                self.apply_settings();
+                self.store.save_settings();
+            }
+            Action::Step(i, by) => {
+                self.option = i;
+                self.change_option(i, by);
+            }
+            Action::Slider(_) => {}
         }
     }
 
-    fn click(&mut self) {
-        let (x, y) = self.mouse;
-        let found = self.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]);
-        match found.map(|h| h.1) {
-            Some(Hit::Song(i)) => self.select_song(i),
-            Some(Hit::Chart(i)) if i == self.chart => self.start(None),
-            Some(Hit::Chart(i)) => self.chart = i,
-            Some(Hit::Option(i, by)) if i == self.option => self.change_option(i, by),
-            Some(Hit::Option(i, _)) => self.option = i,
+    fn press(&mut self, event_loop: &ActiveEventLoop) {
+        match self.ui.under_mouse() {
+            Some((rect, Action::Slider(i))) => {
+                self.option = i;
+                self.ui.drag = Some((i, rect));
+                self.drag();
+            }
+            Some((_, action)) => self.act(event_loop, action),
             None => {}
+        }
+    }
+
+    fn mouse_moved(&mut self, x: f32, y: f32) {
+        if self.ui.mouse == (x, y) {
+            return;
+        }
+        self.ui.mouse = (x, y);
+        self.drag();
+        if matches!(self.screen, Screen::Play(_)) {
+            if self.mouse_moved.replace(Instant::now()).is_none() {
+                if let Some(w) = &self.window {
+                    w.set_cursor_visible(true);
+                }
+            }
+        } else if let (Screen::Settings, None, Some(g)) = (&self.screen, self.ui.drag, &self.gfx) {
+            if let Some(i) = screens::option_at(x, y, g.canvas.width, g.canvas.height) {
+                self.option = i;
+            }
+        }
+    }
+
+    fn scroll(&mut self, lines: f32) {
+        self.wheel += lines;
+        let steps = self.wheel.trunc() as i32;
+        self.wheel -= steps as f32;
+        match self.screen {
+            // `frame` borne le défilement à la longueur de la liste.
+            Screen::Menu => self.song_scroll = self.song_scroll.saturating_add_signed(-steps as isize),
+            Screen::Play(_) => self.set_slider(6, self.slider(6) - steps * 100),
+            _ => {}
+        }
+    }
+
+    /// Ouvre la fenêtre de choix de Windows sans bloquer le jeu.
+    fn pick_file(&mut self) {
+        #[cfg(windows)]
+        {
+            let mut dialog = rfd::FileDialog::new().set_title("Ajouter un fichier MIDI").add_filter("Fichiers MIDI", &["mid", "midi"]);
+            if let Some(w) = &self.window {
+                dialog = dialog.set_parent(w.as_ref());
+            }
+            let picked = self.picked.clone();
+            std::thread::spawn(move || {
+                if let Some(path) = dialog.pick_file() {
+                    *picked.lock().unwrap() = Some(path);
+                }
+            });
+        }
+        #[cfg(not(windows))]
+        {
+            self.message = Some(("Dépose un fichier MIDI sur la fenêtre".into(), false, Instant::now()));
         }
     }
 
@@ -496,8 +658,17 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(event_loop, &event.logical_key, event.repeat);
             }
-            WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x as f32, position.y as f32),
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => self.click(),
+            WindowEvent::CursorMoved { position, .. } => self.mouse_moved(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => self.press(event_loop),
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if self.ui.drag.take().is_some() {
+                    self.store.save_settings();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.scroll(match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+            }),
             WindowEvent::DroppedFile(path) if matches!(self.screen, Screen::Menu) => self.import(&path),
             _ => {}
         }
@@ -543,8 +714,12 @@ fn main() {
         inputs: Vec::with_capacity(256),
         last_key: None,
         message: None,
-        hits: Vec::new(),
-        mouse: (0.0, 0.0),
+        ui: Ui::default(),
+        hand_cursor: false,
+        mouse_moved: None,
+        song_scroll: 0,
+        wheel: 0.0,
+        picked: Arc::default(),
         frames: Series::new(),
         input_latency: Series::new(),
         waits: Series::new(),

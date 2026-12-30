@@ -20,6 +20,7 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "v
 winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false }
 wasapi = "0.29"
 windows-core = "0.101"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Performance", "Win32_System_Threading"] }

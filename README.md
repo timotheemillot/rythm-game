@@ -8,21 +8,13 @@ Jeu de rythme pour Windows qui se joue avec un vrai piano MIDI/USB. Les notes to
 
 1. Ouvre la [dernière vérification réussie](https://github.com/timotheemillot/rythm-game/actions/workflows/windows.yml?query=is%3Asuccess), télécharge `rythm-game-windows` en bas de la page, décompresse et lance `rythm-game.exe`. Il n'y a rien à installer.
 2. Branche ton piano en USB et allume-le. Son nom apparaît en haut à droite, même si tu le branches après avoir lancé le jeu.
-3. Commence par **Test de précision** : à la fin, le jeu propose de corriger ton décalage (touche C).
+3. Commence par **Test de précision** : à la fin, le jeu propose un bouton pour corriger ton décalage.
 
 Windows peut afficher un avertissement, car le programme n'est pas signé : « Informations complémentaires », puis « Exécuter quand même ».
 
-| Touche | Effet |
-|---|---|
-| Flèches | choisir le morceau (gauche, droite) et le niveau (haut, bas) |
-| Entrée | jouer |
-| D | démonstration : le jeu joue tout seul |
-| R | réglages dans le menu, recommencer pendant une partie |
-| Haut, bas | vitesse de défilement pendant une partie |
-| Échap | quitter |
-| F11 | plein écran |
+Tout se fait à la souris. Pendant une partie, bouge-la pour faire apparaître les boutons ; la molette change la vitesse de défilement. Au clavier, Entrée valide, Échap revient en arrière et F11 passe en plein écran.
 
-Pour ajouter un morceau, dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
+Pour ajouter un morceau, clique sur « Ajouter un fichier MIDI » ou dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
 
 ## Score
 

@@ -11,6 +11,7 @@ use crate::{
     sim::Sim,
     store::Settings,
     theme,
+    ui::{Action, Style, Ui},
 };
 use rythm_core::{
     judge::{Feedback, Judge, NoteState, Tier},
@@ -233,6 +234,19 @@ impl Play {
         self.draw_keyboard(c, down, now, (x0, hit_y, key_w, key_h, s), settings);
         self.draw_center(c, now, (w / 2.0, top + (hit_y - top) * 0.34, s));
         self.draw_header(c, now, (w, top, s), settings, connected);
+    }
+
+    /// Boutons montrés quand on bouge la souris.
+    pub fn draw_buttons(&self, c: &mut Canvas, ui: &mut Ui) {
+        let s = c.height / 1080.0;
+        let (h, y) = (54.0 * s, 108.0 * s);
+        let mut x = c.width - 32.0 * s;
+        for (label, action) in [("Retour aux morceaux", Action::Back), ("Recommencer", Action::Restart)] {
+            let w = Ui::width(c, h, label);
+            x -= w;
+            ui.button(c, [x, y, w, h], label, Style::Normal, action);
+            x -= 14.0 * s;
+        }
     }
 
     fn draw_keyboard(&self, c: &mut Canvas, down: &[bool; 128], now: Us, (x0, y, key_w, key_h, s): (f32, f32, f32, f32, f32), settings: &Settings) {
