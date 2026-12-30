@@ -14,20 +14,9 @@ pub fn name(pitch: u8) -> String {
     format!("{}{}", NAMES[(pitch % 12) as usize], pitch as i32 / 12 - 1)
 }
 
-/// Étendue affichée : l'étendue jouée, arrondie à des octaves entières de Do à Si,
-/// avec deux octaves au moins, sans dépasser le piano.
+/// Étendue affichée : seulement les touches jouées, élargie d'une touche si un bord tombe sur une noire.
 pub fn display_range(low: u8, high: u8) -> (u8, u8) {
-    let mut lo = low / 12 * 12;
-    let mut hi = high / 12 * 12 + 11;
-    if hi - lo < 23 {
-        // On ajoute l'octave du côté où l'étendue est la plus proche du bord.
-        if low - lo < hi - high && lo >= 36 {
-            lo -= 12;
-        } else {
-            hi += 12;
-        }
-    }
-    (lo.max(LOWEST), hi.min(HIGHEST))
+    (low - is_black(low) as u8, high + is_black(high) as u8)
 }
 
 /// Position horizontale d'une touche dans `range`, en largeurs de touche blanche : (gauche, largeur).
@@ -59,6 +48,8 @@ mod tests {
     fn full_piano_has_52_white_keys() {
         assert_eq!(white_count((LOWEST, HIGHEST)), 52);
         assert_eq!(display_range(LOWEST, HIGHEST), (LOWEST, HIGHEST));
+        assert_eq!(display_range(64, 71), (64, 71), "pas d'octave complétée");
+        assert_eq!(display_range(61, 70), (60, 71));
         assert_eq!(name(60), "Do4");
         assert_eq!(name(21), "La0");
     }

@@ -31,9 +31,11 @@ carte son ─> audio (relevés d'horloge) ─────> SyncClock : heure →
 5. **L'écran d'abord, les frappes ensuite.** À chaque image, on attend l'écran avant de lire les frappes et l'heure, pour afficher l'état le plus récent.
 6. **Un seul envoi à la carte graphique par image.** Tout est un rectangle arrondi ou un glyphe.
 7. **Positions en ticks dans les fichiers**, temps réel calculé au chargement. Nécessaire pour la partition et l'éditeur.
-8. **Un score est lié à l'empreinte du niveau et à la version des règles** (`replay::RULES`). Changer le jugement impose d'augmenter `RULES`.
+8. **Un score est lié à l'empreinte du niveau et à la version des règles** (`replay::RULES`). Changer le jugement impose d'augmenter `RULES`. Au démarrage, les scores des règles précédentes sont recalculés à partir des parties enregistrées.
 
 9. **La souris d'abord.** Chaque action a un bouton (`ui::Action`). Au clavier, seulement Entrée pour valider, Échap pour revenir, et les flèches ; pas d'aide-mémoire de touches à l'écran.
+10. **Les fausses notes ne coûtent rien** (demande de Tim, règles 2) : comptées et signalées, sans effet sur les points, le combo ou la vie. Conséquence connue : marteler toutes les touches rapporte des points. À revoir avant un classement en ligne.
+11. **La pause recule le morceau de 3 s.** Pendant le décompte, les notes défilent à nouveau jusqu'au point d'arrêt : on reprend en rythme. Les notes déjà jugées le restent et une tenue en cours est acquise. La pause est enregistrée dans la partie (`replay::PAUSE`), le score reste donc recalculable.
 
 ## Prévu
 

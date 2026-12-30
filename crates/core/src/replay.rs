@@ -3,7 +3,7 @@
 use crate::{judge::Judge, midi::KeyEvent, song::Compiled, Us};
 use serde::{Deserialize, Serialize};
 
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Replay {
@@ -12,9 +12,12 @@ pub struct Replay {
     pub song: String,
     pub chart: String,
     pub hash: u64,
-    /// (temps en µs, touche ou 128 pour la pédale, vélocité ou 0 au relâchement)
+    /// (temps en µs, touche, 128 pour la pédale ou [`PAUSE`], vélocité ou 0 au relâchement)
     pub events: Vec<(Us, u8, u8)>,
 }
+
+/// Mise en pause, à la place du numéro de touche.
+pub const PAUSE: u8 = 129;
 
 pub fn pack(t: Us, e: KeyEvent) -> (Us, u8, u8) {
     match e {
@@ -40,7 +43,11 @@ impl Replay {
         }
         let mut judge = Judge::new(song);
         for &(t, p, v) in &self.events {
-            judge.event(t, unpack(p, v));
+            if p == PAUSE {
+                judge.pause(t);
+            } else {
+                judge.event(t, unpack(p, v));
+            }
         }
         judge.advance(song.end + 10_000_000);
         Ok(judge)

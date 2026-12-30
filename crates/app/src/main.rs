@@ -52,11 +52,14 @@ enum Screen {
     Results(Box<Results>),
 }
 
-/// Lancement automatique avec le piano simulé : `--bench <morceau> <niveau> <imprécision en ms>`.
+/// Lancement automatique avec le piano simulé : `--bench <morceau> <niveau> <imprécision en ms> [pause en ms]`.
+/// Avec une pause, la partie s'arrête une seconde à cette heure du morceau, puis reprend.
 struct Bench {
     song: String,
     chart: usize,
     jitter_ms: i64,
+    pause_ms: Option<i64>,
+    paused: Option<Instant>,
 }
 
 /// Imprécision du piano simulé dans les démonstrations, pour qu'elles aient l'air humaines.
@@ -167,7 +170,7 @@ impl App {
             "son": *shared.description.lock().unwrap(), "sortie_son_us": shared.latency_us.load(Relaxed),
             "coupures_son": shared.underruns.load(Relaxed), "recalages": self.clock.resyncs,
             "affichage": self.gfx.as_ref().map(|g| g.adapter.clone()),
-            "decalage_frappes_ms": self.store.settings.input_offset_ms,
+            "pauses": j.totals.pauses, "decalage_frappes_ms": self.store.settings.input_offset_ms,
         });
         self.store.add_measure(&measure);
         if self.bench.is_some() {
@@ -183,7 +186,7 @@ impl App {
                 hash: p.compiled.hash,
                 events: p.events.clone(),
             };
-            best = self.store.add_score(&screens::score_key(&p.song, p.chart), record.clone(), &replay);
+            best = self.store.add_score(&store::score_key(&p.song, p.chart), record.clone(), &replay);
         }
         self.screen = Screen::Results(Box::new(Results {
             errors: j.errors.clone(),
@@ -240,13 +243,15 @@ impl App {
             match &mut self.screen {
                 Screen::Play(p) => {
                     p.draw(c, &self.down, &self.store.settings, self.connected.is_some());
-                    if self.mouse_moved.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+                    if p.paused() {
+                        p.draw_pause(c, &mut self.ui);
+                    } else if self.mouse_moved.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
                         self.mouse_moved = None;
                         if let Some(w) = &self.window {
                             w.set_cursor_visible(false);
                         }
                     }
-                    if self.mouse_moved.is_some() {
+                    if self.mouse_moved.is_some() && !p.paused() {
                         p.draw_buttons(c, &mut self.ui);
                     }
                 }
@@ -317,8 +322,21 @@ impl App {
                 self.import(&path);
             }
         }
+        self.bench_pause(event_loop);
         if matches!(&self.screen, Screen::Play(p) if p.over()) {
             self.finish(event_loop);
+        }
+    }
+
+    fn bench_pause(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(b), Screen::Play(p)) = (&mut self.bench, &self.screen) else { return };
+        if b.pause_ms.is_some_and(|ms| p.position().0 >= ms * 1000) {
+            b.pause_ms = None;
+            b.paused = Some(Instant::now());
+            self.act(event_loop, Action::Pause);
+        } else if b.paused.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+            b.paused = None;
+            self.act(event_loop, Action::Resume);
         }
     }
 
@@ -453,13 +471,16 @@ impl App {
                     self.act(event_loop, Action::Back);
                 }
             }
-            Screen::Play(_) => {
+            Screen::Play(p) => {
+                let paused = p.paused();
                 if vertical != 0 {
                     // Haut : plus vite, donc moins longtemps à l'écran. Enregistré en fin de partie :
                     // écrire sur le disque maintenant pourrait provoquer un à-coup.
                     self.set_slider(6, self.slider(6) + vertical * 100);
                 } else if named(NamedKey::Escape) && !repeat {
-                    self.act(event_loop, Action::Back);
+                    self.act(event_loop, if paused { Action::Resume } else { Action::Pause });
+                } else if named(NamedKey::Enter) && !repeat && paused {
+                    self.act(event_loop, Action::Resume);
                 }
             }
             Screen::Results(_) if repeat => {}
@@ -499,6 +520,18 @@ impl App {
                     self.leave_play();
                 }
                 self.screen = Screen::Menu;
+            }
+            Action::Pause | Action::Resume => {
+                let Screen::Play(p) = &mut self.screen else { return };
+                if action == Action::Pause {
+                    p.ask_pause();
+                } else {
+                    p.resume(&self.audio);
+                }
+                self.mouse_moved = None;
+                if let Some(w) = &self.window {
+                    w.set_cursor_visible(p.paused());
+                }
             }
             Action::FixOffset => {
                 if let Screen::Results(r) = &mut self.screen {
@@ -689,14 +722,17 @@ fn main() {
         song: args.get(i + 1).cloned().unwrap_or("precision".into()),
         chart: args.get(i + 2).and_then(|v| v.parse().ok()).unwrap_or(0),
         jitter_ms: args.get(i + 3).and_then(|v| v.parse().ok()).unwrap_or(0),
+        pause_ms: args.get(i + 4).and_then(|v| v.parse().ok()),
+        paused: None,
     });
     let silent = args.iter().any(|a| a == "--silent");
 
-    let store = Store::open(store::data_dir());
+    let mut store = Store::open(store::data_dir());
     let audio = Audio::start(store.settings.exclusive_audio(), silent);
     let sink = Sink::new(audio.shared.live.clone());
     let midi = MidiIn::start(sink.clone(), store.settings.midi_device.clone());
     let songs = store.songs();
+    store.upgrade_scores(&songs);
     let mut app = App {
         window: None,
         gfx: None,

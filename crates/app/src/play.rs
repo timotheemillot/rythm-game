@@ -16,8 +16,8 @@ use crate::{
 use rythm_core::{
     judge::{Feedback, Judge, NoteState, Tier},
     keys,
-    replay::pack,
-    song::{Compiled, Song},
+    replay::{pack, PAUSE},
+    song::{Compiled, Song, Sound, Voice},
     sync::SyncClock,
     Us,
 };
@@ -32,6 +32,8 @@ const LEAD: Us = 2_000_000;
 const SAFETY: Us = 20_000;
 /// Silence après la dernière note, avant les résultats.
 const TAIL: Us = 1_200_000;
+/// Décompte avant la reprise : le morceau recule d'autant, pour revoir les notes arriver.
+const COUNTDOWN: Us = 3_000_000;
 const RECENT: usize = 40;
 
 pub struct Play {
@@ -42,6 +44,9 @@ pub struct Play {
     pub events: Vec<(Us, u8, u8)>,
     pub sim: Option<Sim>,
     pub failed: bool,
+    pause: Pause,
+    /// Où le morceau reprend après une pause. Avant, c'est le décompte.
+    resume_at: Us,
     id: u32,
     origin_us: Option<f64>,
     now: Us,
@@ -56,10 +61,28 @@ pub struct Play {
     recent_at: usize,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pause {
+    Off,
+    /// Demandée ; faite à la prochaine image, une fois jugées les frappes déjà reçues.
+    Asked,
+    On,
+}
+
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+/// Accompagnement restant à partir de `from`. Les nappes en cours sont relancées, les autres sons s'éteignent.
+fn sounds_from(sounds: &[Sound], from: Us) -> Vec<Sound> {
+    sounds
+        .iter()
+        .filter(|s| s.start >= from || (s.voice == Voice::Pad && s.end > from))
+        .map(|s| Sound { start: s.start.max(from), ..*s })
+        .collect()
+}
+
 impl Play {
     pub fn start(song: Arc<Song>, chart: usize, audio: &Audio, sim: Option<Sim>) -> Play {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
-        let id = NEXT.fetch_add(1, Relaxed);
+        let id = NEXT_ID.fetch_add(1, Relaxed);
         let compiled = song.compile(chart);
         let judge = Judge::new(&compiled);
         let sounds = Arc::new(compiled.backing.clone());
@@ -75,6 +98,8 @@ impl Play {
             judge,
             sim,
             failed: false,
+            pause: Pause::Off,
+            resume_at: Us::MIN,
             id,
             origin_us: None,
             now: -LEAD,
@@ -86,6 +111,55 @@ impl Play {
             recent: [(Us::MIN / 2, 0); RECENT],
             recent_at: 0,
         }
+    }
+
+    pub fn paused(&self) -> bool {
+        self.pause != Pause::Off
+    }
+
+    /// Heure du morceau, et vrai si elle avance vers la fin (ni pause, ni décompte).
+    pub fn position(&self) -> (Us, bool) {
+        (self.now, !self.paused() && self.origin_us.is_some() && self.now >= self.resume_at)
+    }
+
+    pub fn ask_pause(&mut self) {
+        if !self.paused() && !self.over() {
+            self.pause = Pause::Asked;
+        }
+    }
+
+    fn do_pause(&mut self, audio: &Audio, t: Us) {
+        self.pause = Pause::On;
+        audio.shared.commands.force_push(Command::Stop);
+        self.judge.pause(t);
+        self.judge.feedback.clear();
+        self.events.push((t, PAUSE, 0));
+        // Une pause pendant le décompte ne fait pas reculer le point de reprise.
+        self.resume_at = self.resume_at.max(self.now);
+        self.origin_us = None;
+        if let Some(sim) = &self.sim {
+            sim.origin_ns.store(i64::MAX, Relaxed);
+        }
+    }
+
+    pub fn resume(&mut self, audio: &Audio) {
+        match self.pause {
+            Pause::Off => return,
+            Pause::Asked => {
+                self.pause = Pause::Off;
+                return;
+            }
+            Pause::On => self.pause = Pause::Off,
+        }
+        self.id = NEXT_ID.fetch_add(1, Relaxed);
+        let sounds = Arc::new(sounds_from(&self.compiled.backing, self.resume_at));
+        audio.shared.commands.force_push(Command::Play { id: self.id, sounds, lead: COUNTDOWN - self.resume_at });
+        // Le temps recule : les notes déjà passées redeviennent visibles et les effets en cours s'effacent.
+        self.first = 0;
+        self.flashes = [(Us::MIN / 2, theme::IVORY); 128];
+        self.verdict = None;
+        self.ghost_at = Us::MIN / 2;
+        self.recent = [(Us::MIN / 2, 0); RECENT];
     }
 
     /// Traite les frappes reçues depuis la dernière image, puis fait avancer le temps.
@@ -106,6 +180,7 @@ impl Play {
             sim.origin_ns.store(host - self.now * 1000, Relaxed);
         }
         if self.failed {
+            self.pause = Pause::Off;
             return;
         }
         for i in inputs {
@@ -122,6 +197,9 @@ impl Play {
         self.judge.feedback.clear();
         if settings.health_bar && self.judge.health() <= 0.0 {
             self.failed = true;
+        }
+        if self.pause == Pause::Asked && !self.failed {
+            self.do_pause(audio, self.now - offset - SAFETY);
         }
     }
 
@@ -153,7 +231,7 @@ impl Play {
         let window = settings.scroll_ms as Us * 1000;
 
         let whites = keys::white_count(self.range) as f32;
-        let key_w = (w / whites).min(74.0 * s);
+        let key_w = (w / whites).min(96.0 * s);
         let field_w = key_w * whites;
         let x0 = ((w - field_w) / 2.0).round();
         let key_h = (key_w * 5.2).clamp(110.0 * s, 210.0 * s);
@@ -202,7 +280,8 @@ impl Play {
                 let (kx, kw) = self.geometry[n.pitch as usize];
                 let gap = if black { 0.0 } else { (key_w * 0.05).max(1.0) };
                 let (x, lane) = (x0 + kx * key_w + gap, kw * key_w - 2.0 * gap);
-                let bottom = if holding { hit_y } else { y_of(n.start) };
+                // Pendant le décompte, une tenue déjà acquise redescend avec le reste.
+                let bottom = if holding && self.now >= self.resume_at { hit_y } else { y_of(n.start) };
                 let y = y_of(n.end).min(bottom - 10.0 * s).max(top);
                 if bottom <= top {
                     continue;
@@ -240,12 +319,23 @@ impl Play {
     pub fn draw_buttons(&self, c: &mut Canvas, ui: &mut Ui) {
         let s = c.height / 1080.0;
         let (h, y) = (54.0 * s, 108.0 * s);
-        let mut x = c.width - 32.0 * s;
-        for (label, action) in [("Retour aux morceaux", Action::Back), ("Recommencer", Action::Restart)] {
-            let w = Ui::width(c, h, label);
-            x -= w;
-            ui.button(c, [x, y, w, h], label, Style::Normal, action);
-            x -= 14.0 * s;
+        let w = Ui::width(c, h, "Pause");
+        ui.button(c, [c.width - 32.0 * s - w, y, w, h], "Pause", Style::Normal, Action::Pause);
+    }
+
+    pub fn draw_pause(&self, c: &mut Canvas, ui: &mut Ui) {
+        let s = c.height / 1080.0;
+        c.rect(0.0, 0.0, c.width, c.height, 0.0, theme::LACQUER.alpha(0.78));
+        c.text(c.width / 2.0, 360.0 * s, 72.0 * s, Face::Bold, Align::Center, theme::IVORY, "Pause");
+        let (w, h) = (420.0 * s, 76.0 * s);
+        let mut y = 430.0 * s;
+        for (label, style, action) in [
+            ("Reprendre", Style::Main, Action::Resume),
+            ("Recommencer", Style::Normal, Action::Restart),
+            ("Quitter le morceau", Style::Normal, Action::Back),
+        ] {
+            ui.button(c, [(c.width - w) / 2.0, y, w, h], label, style, action);
+            y += h + 18.0 * s;
         }
     }
 
@@ -267,7 +357,7 @@ impl Play {
                 let shade = if black { base.mix(theme::IVORY, 0.12) } else { base.mix(theme::LACQUER, 0.10) };
                 c.rect(x, y, lane, len + 1.0, 0.0, theme::LACQUER);
                 c.shape(x + 0.5, y, lane - 1.0, len, 3.0 * s, 1.0, base, shade);
-                if !black && p % 12 == 0 && key_w > 20.0 * s {
+                if !black && (p % 12 == 0 || p == self.range.0) && key_w > 20.0 * s {
                     c.text(x + lane / 2.0, y + key_h - 12.0 * s, (key_w * 0.36).min(17.0 * s), Face::Medium, Align::Center, theme::EBONY.alpha(0.7), &keys::name(p));
                 } else if !black && settings.note_names && key_w > 44.0 * s {
                     let name = keys::name(p);
@@ -288,6 +378,10 @@ impl Play {
     }
 
     fn draw_center(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
+        if !self.paused() && self.origin_us.is_some() && self.now < self.resume_at {
+            let seconds = ((self.resume_at - self.now + 999_999) / 1_000_000).min(COUNTDOWN / 1_000_000);
+            return c.text(x, y + 60.0 * s, 200.0 * s, Face::Bold, Align::Center, theme::BRASS, &seconds.to_string());
+        }
         let combo = self.judge.totals.combo;
         if combo >= 5 {
             c.text(x, y, 92.0 * s, Face::Bold, Align::Center, theme::IVORY.alpha(0.55), &combo.to_string());
@@ -359,4 +453,17 @@ pub fn thousands(n: u32) -> String {
 pub fn percent(k: f64) -> String {
     // Tronqué : 99,999 % ne doit pas s'afficher 100 %.
     format!("{:.2} %", (k * 10_000.0).floor() / 100.0).replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backing_resumes_where_it_stopped() {
+        let sound = |start, end, voice| Sound { start, end, pitch: 60, velocity: 80, voice };
+        let all = [sound(0, 50, Voice::Pad), sound(0, 200, Voice::Pad), sound(90, 200, Voice::Bass), sound(100, 200, Voice::Drums)];
+        let left: Vec<_> = sounds_from(&all, 100).iter().map(|s| (s.start, s.voice)).collect();
+        assert_eq!(left, [(100, Voice::Pad), (100, Voice::Drums)]);
+    }
 }

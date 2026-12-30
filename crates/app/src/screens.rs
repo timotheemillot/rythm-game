@@ -159,7 +159,7 @@ pub fn menu(c: &mut Canvas, ui: &mut Ui, m: &Menu) {
         }
         c.text(x + 24.0 * s, y + 58.0 * s, 19.0 * s, Face::Medium, Align::Left, if too_wide { theme::ALERT } else { theme::MUTED }, &detail);
         mini_keyboard(c, x + 24.0 * s, y + 70.0 * s, w - 48.0 * s, row - 94.0 * s, (lo, hi), if selected { theme::BRASS } else { theme::MUTED });
-        match store.best(&score_key(sg, i)) {
+        match store.best(&crate::store::score_key(sg, i)) {
             Some(b) if !b.failed => {
                 c.number(x + w - 24.0 * s, y + 34.0 * s, 30.0 * s, Face::Bold, Align::Right, ink, &thousands(b.score));
                 let line = format!("{}, {}", grade(b.accuracy), percent(b.accuracy));
@@ -171,20 +171,6 @@ pub fn menu(c: &mut Canvas, ui: &mut Ui, m: &Menu) {
     let demo = Ui::width(c, 60.0 * s, "Démonstration");
     ui.button(c, [x, by, demo, 60.0 * s], "Démonstration", Style::Normal, Action::Demo);
     ui.button(c, [x + demo + 16.0 * s, by, w - demo - 16.0 * s, 60.0 * s], "Jouer", Style::Main, Action::Play);
-}
-
-/// Identifie un niveau dans la table des scores ; change si ses notes changent.
-pub fn score_key(song: &Song, chart: usize) -> String {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-    // Compiler un morceau à chaque image serait trop lent : on garde l'empreinte.
-    thread_local!(static CACHE: RefCell<HashMap<(String, usize), String>> = RefCell::default());
-    CACHE.with(|m| {
-        m.borrow_mut()
-            .entry((song.id.clone(), chart))
-            .or_insert_with(|| format!("{}/{}/{:016x}/r{}", song.id, song.charts[chart].name, song.compile(chart).hash, rythm_core::replay::RULES))
-            .clone()
-    })
 }
 
 pub struct Results {

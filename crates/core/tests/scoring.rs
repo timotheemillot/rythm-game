@@ -4,7 +4,7 @@ use rythm_core::{
     compose::builtin,
     judge::*,
     midi::KeyEvent,
-    replay::{pack, Replay, RULES},
+    replay::{pack, Replay, PAUSE, RULES},
     song::{Compiled, Hand, Note},
     Us,
 };
@@ -129,35 +129,29 @@ fn frame_rate_never_changes_the_score() {
     }
 }
 
+/// Choix de Tim : une fausse note est signalée et comptée, mais ne coûte ni points, ni combo, ni vie.
 #[test]
-fn mashing_every_key_does_not_pay() {
-    let c = builtin()[0].compile(1);
-    let mut ev = vec![];
-    let mut t = 0;
-    while t < c.end {
-        for p in 36..84 {
-            ev.push((t, on(p)));
-            ev.push((t + 50 * MS, off(p)));
-        }
-        t += 100 * MS;
-    }
-    let j = play(&c, &ev);
-    assert!(j.score() < 30_000, "{}", j.score());
+fn wrong_notes_cost_nothing() {
+    let c = song(&[(1000, 100, 60), (1500, 100, 62), (2000, 100, 64)]);
+    let j = play(&c, &[(1000 * MS, on(60)), (1200 * MS, on(61)), (1500 * MS, on(62)), (2000 * MS, on(64))]);
+    assert_eq!((j.score(), j.accuracy(), j.health()), (1_000_000, 1.0, 1.0));
+    assert_eq!((j.totals.ghosts, j.totals.max_combo), (1, 3));
+    // Avant le début du morceau, on peut essayer son clavier.
+    assert_eq!(play(&c, &[(-500 * MS, on(90))]).totals.ghosts, 0);
 }
 
+/// Pause en plein morceau, retour en arrière du décompte, puis suite : rien n'est perdu ni compté deux fois.
 #[test]
-fn wrong_notes_cost_points_and_combo() {
-    let c = song(&[(1000, 100, 60), (1500, 100, 62), (2000, 100, 64)]);
-    let ok = [(1000 * MS, on(60)), (1500 * MS, on(62)), (2000 * MS, on(64))];
-    let mut bad = ok.to_vec();
-    bad.insert(1, (1200 * MS, on(61)));
-    let (a, b) = (play(&c, &ok), play(&c, &bad));
-    assert!(b.score() < a.score());
-    assert_eq!((b.totals.ghosts, b.totals.max_combo), (1, 2));
-    // Avant le début du morceau, on peut essayer son clavier.
-    let mut warm = vec![(-500 * MS, on(90))];
-    warm.extend(ok);
-    assert_eq!(play(&c, &warm).score(), 1_000_000);
+fn pausing_loses_nothing_and_replays_identically() {
+    let c = song(&[(1000, 100, 60), (1500, 2000, 62), (2050, 100, 64), (4000, 100, 65)]);
+    let mut events = vec![pack(1000 * MS, on(60)), pack(1500 * MS, on(62))];
+    // Pause à 2 s pendant la tenue ; à la reprise, on retape une note passée, puis on joue la suivante en avance.
+    events.push((2000 * MS, PAUSE, 0));
+    events.extend([pack(1000 * MS, on(60)), pack(1980 * MS, on(64)), pack(4000 * MS, on(65))]);
+    let replay = Replay { rules: RULES, song: "s".into(), chart: "c".into(), hash: 0, events };
+    let j = replay.run(&c).unwrap();
+    assert_eq!(j.totals.tiers, [3, 0, 1, 0, 0]);
+    assert_eq!((j.totals.ghosts, j.totals.holds_done, j.totals.max_combo, j.totals.pauses), (0, 1, 4, 1));
 }
 
 #[test]

@@ -41,7 +41,6 @@ impl Tier {
 }
 
 const HOLD_POINTS: i64 = 500;
-const GHOST_COST: i64 = 500;
 /// En dessous de cette durée, une note est une simple frappe : le relâchement ne compte pas.
 const HOLD_MIN: Us = 350_000;
 /// Marge de relâchement : tenir jusqu'à 200 ms avant la fin, ou 75 % de la durée, donne tous les points.
@@ -78,11 +77,14 @@ pub enum Feedback {
 pub struct Totals {
     /// Nombre de notes par jugement, dans l'ordre de [`Tier::ALL`].
     pub tiers: [u32; 5],
+    /// Fausses notes : comptées pour information, sans effet sur le score.
     pub ghosts: u32,
     pub holds_done: u32,
     pub holds_dropped: u32,
     pub combo: u32,
     pub max_combo: u32,
+    #[serde(default)]
+    pub pauses: u32,
 }
 
 pub struct Judge {
@@ -94,6 +96,8 @@ pub struct Judge {
     held: [Option<u32>; 128],
     down: [bool; 128],
     now: Us,
+    /// Reprise après une pause : avant cette heure, les fausses notes ne sont pas comptées.
+    resumes_at: Us,
     earned: i64,
     seen: i64,
     combo_points: i64,
@@ -135,6 +139,7 @@ impl Judge {
             held: [None; 128],
             down: [false; 128],
             now: Us::MIN,
+            resumes_at: Us::MIN,
             earned: 0,
             seen: 0,
             combo_points: 0,
@@ -176,6 +181,21 @@ impl Judge {
                 }
             }
         }
+    }
+
+    /// Met la partie en pause. Le joueur va lâcher ses touches : les tenues en cours sont acquises.
+    /// À la reprise, le temps recule de quelques secondes ; les notes déjà jugées le restent.
+    pub fn pause(&mut self, t: Us) {
+        self.advance(t);
+        for pitch in 0..128 {
+            if let Some(i) = self.held[pitch] {
+                let n = self.notes[i as usize];
+                self.end_hold(pitch, n.start + hold_needed(&n));
+            }
+        }
+        self.down = [false; 128];
+        self.resumes_at = self.now;
+        self.totals.pauses += 1;
     }
 
     pub fn event(&mut self, t: Us, event: KeyEvent) {
@@ -253,12 +273,10 @@ impl Judge {
 
     fn ghost(&mut self, t: Us, pitch: u8) {
         let (Some(first), Some(last)) = (self.notes.first(), self.notes.last()) else { return };
-        if t < first.start - GHOST_MARGIN || t > last.start + GHOST_MARGIN {
+        if t < self.resumes_at || t < first.start - GHOST_MARGIN || t > last.start + GHOST_MARGIN {
             return;
         }
         self.totals.ghosts += 1;
-        self.totals.combo = 0;
-        self.heal(-40);
         self.feedback.push(Feedback::Ghost { pitch });
     }
 
@@ -294,22 +312,20 @@ impl Judge {
         self.health as f32 / 1000.0
     }
 
-    /// Score sur 1 000 000 : 90 % précision (moins les fausses notes), 10 % combo.
+    /// Score sur 1 000 000 : 90 % précision, 10 % combo. Les fausses notes ne coûtent rien.
     pub fn score(&self) -> u32 {
         if self.max_points == 0 {
             return 0;
         }
-        let net = (self.earned - self.totals.ghosts as i64 * GHOST_COST).max(0);
-        (PART_ACCURACY * net / self.max_points + PART_COMBO * self.combo_points / self.max_combo_points) as u32
+        (PART_ACCURACY * self.earned / self.max_points + PART_COMBO * self.combo_points / self.max_combo_points) as u32
     }
 
     /// Précision depuis le début, de 0 à 1.
     pub fn accuracy(&self) -> f64 {
-        let possible = self.seen + self.totals.ghosts as i64 * GHOST_COST;
-        if possible == 0 {
+        if self.seen == 0 {
             1.0
         } else {
-            self.earned as f64 / possible as f64
+            self.earned as f64 / self.seen as f64
         }
     }
 }

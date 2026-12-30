@@ -18,6 +18,8 @@ pub enum Action {
     Quit,
     Back,
     Restart,
+    Pause,
+    Resume,
     FixOffset,
     ResetSettings,
     /// Change le réglage d'un cran.

@@ -17,6 +17,7 @@ errors = []
 for name, reglages, args in [
     ("partage", {"audio_mode": "Shared"}, ["precision", "0", "0"]),
     ("exclusif", {"audio_mode": "Exclusive", "piano_sound": True}, ["precision", "1", "0"]),
+    ("pause", {}, ["precision", "0", "0", "5300"]),
     ("88-touches", {}, ["laque-noire", "4", "0"]),
 ]:
     data = out.resolve() / name
@@ -49,6 +50,8 @@ for name, reglages, args in [
     # Les machines de test partagent leur processeur : le piano simulé peut y être un peu en retard.
     if m["score"] < 950_000:
         errors.append(f"{name} : score {m['score']}")
+    if m["pauses"] != (name == "pause"):
+        errors.append(f"{name} : {m['pauses']} pause(s)")
     # L'erreur propre au jeu, elle, doit rester négligeable même sur une machine lente.
     moyenne, ecart = m["mesure_erreur_moyenne_ms"], m["mesure_erreur_ecart_type_ms"]
     if moyenne is None or abs(moyenne) > 0.5 or ecart > 1:

@@ -1,7 +1,12 @@
 //! Réglages, morceaux et scores, enregistrés sur le disque.
 
 use crate::audio::Mode;
-use rythm_core::{compose, import, judge::Totals, replay::Replay, song::Song};
+use rythm_core::{
+    compose, import,
+    judge::Totals,
+    replay::{Replay, RULES},
+    song::Song,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -139,6 +144,23 @@ fn unix_time() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Identifie un niveau dans la table des scores ; change si ses notes ou les règles changent.
+pub fn score_key(song: &Song, chart: usize) -> String {
+    use std::cell::RefCell;
+    // Compiler un morceau à chaque image serait trop lent : on garde l'empreinte.
+    thread_local!(static CACHE: RefCell<HashMap<(String, usize), String>> = RefCell::default());
+    CACHE.with(|m| {
+        m.borrow_mut()
+            .entry((song.id.clone(), chart))
+            .or_insert_with(|| key_for_rules(song, chart, song.compile(chart).hash, RULES))
+            .clone()
+    })
+}
+
+fn key_for_rules(song: &Song, chart: usize, hash: u64, rules: u32) -> String {
+    format!("{}/{}/{hash:016x}/r{rules}", song.id, song.charts[chart].name)
+}
+
 impl Store {
     pub fn open(dir: PathBuf) -> Store {
         for d in ["morceaux", "parties"] {
@@ -192,6 +214,46 @@ impl Store {
         let file: String = song.id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
         save(&self.dir.join("morceaux").join(file + ".json"), &song.to_json()).map_err(|e| e.to_string())?;
         Ok(song.id)
+    }
+
+    /// Recalcule avec les règles actuelles les scores obtenus avec les précédentes, à partir des parties
+    /// enregistrées. Les anciens scores restent dans le fichier.
+    pub fn upgrade_scores(&mut self, songs: &[Arc<Song>]) {
+        if RULES < 2 || !self.scores.keys().any(|k| k.ends_with(&format!("/r{}", RULES - 1))) {
+            return;
+        }
+        let mut changed = false;
+        for song in songs {
+            for chart in 0..song.charts.len() {
+                let compiled = song.compile(chart);
+                let key = key_for_rules(song, chart, compiled.hash, RULES);
+                let Some(old) = self.scores.get(&key_for_rules(song, chart, compiled.hash, RULES - 1)) else { continue };
+                if self.scores.contains_key(&key) {
+                    continue;
+                }
+                let mut list: Vec<Record> = old
+                    .iter()
+                    .filter(|r| !r.failed)
+                    .filter_map(|r| {
+                        let text = fs::read_to_string(self.dir.join("parties").join(&r.replay)).ok()?;
+                        let replay = Replay { rules: RULES, ..serde_json::from_str(&text).ok()? };
+                        let j = replay.run(&compiled).ok()?;
+                        Some(Record { score: j.score(), accuracy: j.accuracy(), totals: j.totals, ..r.clone() })
+                    })
+                    .collect();
+                list.sort_by_key(|r| std::cmp::Reverse(r.score));
+                if !list.is_empty() {
+                    self.scores.insert(key, list);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let text = serde_json::to_string(&self.scores).expect("scores sérialisables");
+            if let Err(e) = save(&self.dir.join("scores.json"), &text) {
+                log(&format!("scores non enregistrés : {e}"));
+            }
+        }
     }
 
     pub fn best(&self, key: &str) -> Option<&Record> {
@@ -254,6 +316,27 @@ mod tests {
         assert!(!s.add_score("k", record(400, false), &replay));
         assert!(s.add_score("k", record(600, false), &replay));
         assert_eq!(Store::open(dir.clone()).best("k").unwrap().score, 600);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn records_are_recomputed_when_the_rules_change() {
+        let dir = temp("regles");
+        let song = Arc::new(compose::builtin().remove(0));
+        let compiled = song.compile(0);
+        // La première note bien jouée, avec une fausse note juste avant.
+        let n = compiled.notes[0];
+        let events = vec![(n.start - 1000, n.pitch + 1, 80), (n.start, n.pitch, 80)];
+        let replay = Replay { rules: RULES - 1, song: song.id.clone(), chart: song.charts[0].name.clone(), hash: compiled.hash, events };
+        let mut s = Store::open(dir.clone());
+        let old = Record {
+            date: 0, score: 3, accuracy: 0.1, totals: Totals::default(), mean_ms: 0.0, spread_ms: 0.0, failed: false, replay: String::new(),
+        };
+        s.add_score(&key_for_rules(&song, 0, compiled.hash, RULES - 1), old, &replay);
+        s.upgrade_scores(std::slice::from_ref(&song));
+        let best = Store::open(dir.clone()).best(&score_key(&song, 0)).unwrap().clone();
+        assert_eq!((best.totals.tiers[0], best.totals.ghosts), (1, 1));
+        assert!(best.score > 3);
         fs::remove_dir_all(dir).unwrap();
     }
 

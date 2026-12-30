@@ -12,7 +12,7 @@ Jeu de rythme pour Windows qui se joue avec un vrai piano MIDI/USB. Les notes to
 
 Windows peut afficher un avertissement, car le programme n'est pas signé : « Informations complémentaires », puis « Exécuter quand même ».
 
-Tout se fait à la souris. Pendant une partie, bouge-la pour faire apparaître les boutons ; la molette change la vitesse de défilement. Au clavier, Entrée valide, Échap revient en arrière et F11 passe en plein écran.
+Tout se fait à la souris. Pendant une partie, Échap ou le bouton « Pause » (bouge la souris) ouvre le menu de pause : reprendre après un décompte de 3 secondes, recommencer ou quitter ; la molette change la vitesse de défilement. Au clavier, Entrée valide, Échap revient en arrière (ou met en pause) et F11 passe en plein écran.
 
 Pour ajouter un morceau, clique sur « Ajouter un fichier MIDI » ou dépose un fichier `.mid` sur la fenêtre. Le jeu en tire jusqu'à cinq niveaux simplifiés, de « Débutant » à « Expert », et garde l'original sous le nom « Complet ».
 
@@ -29,7 +29,7 @@ Le score va jusqu'à 1 000 000 : 90 % pour la précision, 10 % pour le combo.
 | Raté | au-delà | 0 % |
 
 - Les notes de plus de 350 ms doivent être tenues ; tu peux relâcher un peu avant la fin.
-- Une fausse note retire des points et casse le combo.
+- Une fausse note est signalée et comptée dans les résultats, mais ne coûte ni points ni combo.
 - La vélocité et la pédale ne comptent pas.
 
 ## Données
