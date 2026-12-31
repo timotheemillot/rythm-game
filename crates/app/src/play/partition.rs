@@ -142,7 +142,6 @@ impl Play {
             self.draw_verdict(c, now, (play_x, top + 52.0 * s, s));
             self.draw_error_bar(c, now, (play_x, top + 114.0 * s, s));
             self.draw_combo(c, (play_x + 280.0 * s, top + 92.0 * s, 84.0 * s));
-            self.draw_ghost(c, now, (play_x - 230.0 * s, top + 52.0 * s, s));
         }
         self.draw_header(c, now, (w, top, s), settings, connected);
     }

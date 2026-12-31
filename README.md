@@ -33,7 +33,7 @@ Le score va jusqu'à 1 000 000 : 90 % pour la précision, 10 % pour le combo.
 | Raté | au-delà | 0 % |
 
 - Les notes de plus de 350 ms doivent être tenues ; tu peux relâcher un peu avant la fin.
-- Une fausse note est signalée et comptée dans les résultats, mais ne coûte ni points ni combo.
+- Une fausse note est signalée en rouge, mais ne coûte ni points ni combo.
 - La vélocité et la pédale ne comptent pas.
 
 ## Données

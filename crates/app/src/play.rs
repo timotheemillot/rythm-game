@@ -59,7 +59,6 @@ pub struct Play {
     /// Dernier effet par touche : (heure, couleur).
     flashes: [(Us, Color); 128],
     verdict: Option<(Us, Tier, Us)>,
-    ghost_at: Us,
     recent: [(Us, Us); RECENT],
     recent_at: usize,
     score: Score,
@@ -115,7 +114,6 @@ impl Play {
             range,
             flashes: [(Us::MIN / 2, theme::IVORY); 128],
             verdict: None,
-            ghost_at: Us::MIN / 2,
             recent: [(Us::MIN / 2, 0); RECENT],
             recent_at: 0,
         }
@@ -166,7 +164,6 @@ impl Play {
         self.first = 0;
         self.flashes = [(Us::MIN / 2, theme::IVORY); 128];
         self.verdict = None;
-        self.ghost_at = Us::MIN / 2;
         self.recent = [(Us::MIN / 2, 0); RECENT];
     }
 
@@ -220,10 +217,7 @@ impl Play {
                 self.recent_at = (self.recent_at + 1) % RECENT;
             }
             Feedback::Miss { .. } => self.verdict = Some((self.now, Tier::Miss, 0)),
-            Feedback::Ghost { pitch } => {
-                self.flashes[pitch as usize] = (self.now, theme::ALERT);
-                self.ghost_at = self.now;
-            }
+            Feedback::Ghost { pitch } => self.flashes[pitch as usize] = (self.now, theme::ALERT),
             Feedback::HoldDone { .. } | Feedback::HoldDropped { .. } => {}
         }
     }
@@ -327,7 +321,6 @@ impl Play {
             self.draw_combo(c, (x, y, 92.0 * s));
             self.draw_verdict(c, now, (x, y + 52.0 * s, s));
             self.draw_error_bar(c, now, (x, y + 106.0 * s, s));
-            self.draw_ghost(c, now, (x, y + 146.0 * s, s));
         }
         self.draw_header(c, now, (w, top, s), settings, connected);
     }
@@ -420,13 +413,6 @@ impl Play {
                 let side = if error < 0 { "en avance" } else { "en retard" };
                 c.text(x, y + 30.0 * s, 21.0 * s, Face::Medium, Align::Center, theme::IVORY.alpha(k * 1.4), side);
             }
-        }
-    }
-
-    fn draw_ghost(&self, c: &mut Canvas, now: Us, (x, y, s): (f32, f32, f32)) {
-        let k = 1.0 - (now - self.ghost_at).max(0) as f32 / 500_000.0;
-        if k > 0.0 {
-            c.text(x, y, 22.0 * s, Face::Medium, Align::Center, theme::ALERT.alpha(k * 1.6), "fausse note");
         }
     }
 

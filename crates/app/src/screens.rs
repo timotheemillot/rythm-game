@@ -238,7 +238,7 @@ pub fn results(c: &mut Canvas, ui: &mut Ui, r: &Results) {
         y += 48.0 * s;
     }
     y += 12.0 * s;
-    for (name, n) in [("Fausses notes", t.ghosts), ("Notes tenues", t.holds_done), ("Tenues lâchées trop tôt", t.holds_dropped)] {
+    for (name, n) in [("Notes tenues", t.holds_done), ("Tenues lâchées trop tôt", t.holds_dropped)] {
         c.text(x, y, 24.0 * s, Face::Medium, Align::Left, theme::MUTED, name);
         c.number(x + col, y, 24.0 * s, Face::Bold, Align::Right, theme::IVORY, &n.to_string());
         y += 42.0 * s;
